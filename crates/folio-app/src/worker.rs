@@ -479,7 +479,7 @@ fn seed_welcome_note_if_brand_new(repo: &mut NoteRepository) -> Result<(), Stora
     if counts.all_notes == 0 && counts.recently_deleted == 0 && folders.is_empty() {
         let doc = Document::from_title_and_plain_body(
             "Welcome to Folio",
-            "A fast, local-first, native Linux notes app.\n\nEverything stays on your machine inside your XDG data directory with restrictive 0600 permissions, instant SQLite FTS5 search, and zero telemetry.\n\nTry these shortcuts:\n• Ctrl+N to create a new note\n• Ctrl+Shift+N to create a folder\n• Ctrl+F to search across notes instantly\n• Ctrl+\\ to collapse or expand the sidebar",
+            "A fast, local-first, native Linux notes app.\n\nEverything stays on your machine inside your XDG data directory with restrictive 0600 permissions, instant SQLite FTS5 search, and zero telemetry.\n\nTry these shortcuts:\n• Ctrl+N to create a new note\n• Ctrl+Shift+N to create a folder\n• Ctrl+F to find & replace in the current note\n• Ctrl+Shift+F to search across all notes instantly\n• Ctrl+\\ to collapse or expand the sidebar",
         );
         let note = repo.create_note(None, Some(doc))?;
         repo.set_note_pinned(note.id, true)?;

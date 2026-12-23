@@ -341,12 +341,18 @@ impl Document {
                 BlockKind::Paragraph { spans, .. }
                 | BlockKind::ListItem { spans, .. }
                 | BlockKind::Blockquote { spans } => normalize_spans(spans),
-                BlockKind::Table { rows, .. } => {
+                BlockKind::Table { col_widths, rows } => {
+                    let cols = rows.iter().map(Vec::len).max().unwrap_or(1).max(1);
+                    if rows.is_empty() {
+                        rows.push(vec![TableCell::default(); cols]);
+                    }
                     for row in rows {
+                        row.resize_with(cols, TableCell::default);
                         for cell in row {
                             normalize_spans(&mut cell.spans);
                         }
                     }
+                    normalize_table_col_widths(col_widths, cols);
                 }
                 BlockKind::CodeBlock { .. }
                 | BlockKind::Divider
@@ -465,6 +471,31 @@ fn normalize_spans(spans: &mut Vec<InlineSpan>) {
         merged.push(span);
     }
     *spans = merged;
+}
+
+/// Ensures `col_widths` has length `cols` with finite positive fractions summing to `1.0`.
+pub fn normalize_table_col_widths(col_widths: &mut Vec<f32>, cols: usize) {
+    let cols = cols.max(1);
+    if col_widths.len() != cols
+        || col_widths
+            .iter()
+            .any(|w| !w.is_finite() || *w <= 0.0)
+    {
+        let even = 1.0 / (cols as f32);
+        *col_widths = vec![even; cols];
+        return;
+    }
+
+    let sum: f32 = col_widths.iter().sum();
+    if !sum.is_finite() || sum <= f32::EPSILON {
+        let even = 1.0 / (cols as f32);
+        *col_widths = vec![even; cols];
+        return;
+    }
+
+    for w in col_widths.iter_mut() {
+        *w /= sum;
+    }
 }
 
 fn collapse_whitespace(input: &str) -> String {

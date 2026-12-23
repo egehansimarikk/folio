@@ -1,11 +1,49 @@
-import { Theme } from "theme.slint";
-import { FolderIcon, RestoreIcon, TrashIcon, ComposeIcon, CheckIcon, IconSlot } from "icons.slint";
+import { Theme, FormattingState } from "theme.slint";
+import {
+    FolderIcon,
+    RestoreIcon,
+    TrashIcon,
+    ComposeIcon,
+    CheckIcon,
+    ChecklistIcon,
+    TableIcon,
+    CodeIcon,
+    SearchIcon,
+    PinIcon,
+    MoveFolderIcon,
+    SunIcon,
+    MoonIcon,
+    LinkIcon,
+    ExternalLinkIcon,
+    CloseIcon,
+    ChevronUpIcon,
+    ChevronDownIcon,
+    CapsuleButton,
+    IconButton,
+    IconSlot,
+} from "icons.slint";
 
 export component EditorPane inherits Rectangle {
     in property <bool> has-note: false;
     in property <bool> note-transitioning: false;
+    in property <bool> is-pinned: false;
     in property <bool> is-deleted: false;
     in property <bool> shift-held: false;
+    in property <bool> ctrl-held: false;
+    in property <bool> over-table-divider: false;
+    in property <FormattingState> fmt;
+
+    // Popover & Find bar visual state
+    in property <bool> format-popover-open: false;
+    in property <bool> list-popover-open: false;
+    in property <bool> blocks-popover-open: false;
+    in property <bool> table-popover-open: false;
+    in property <bool> find-bar-open: false;
+    in-out property <string> find-query: "";
+    in-out property <string> replace-query: "";
+    in property <string> find-match-label: "";
+    in-out property <bool> find-replace-expanded: false;
+
     in property <string> meta-timestamp: "";
     in property <string> folder-name: "";
     in property <string> save-status: "";
@@ -22,564 +60,1313 @@ export component EditorPane inherits Rectangle {
     out property <length> canvas-width: canvas-box.width;
     out property <length> canvas-height: canvas-box.height;
 
+    // Floating Formatting Capsule callbacks
+    callback toggle-format-popover();
+    callback toggle-list-popover();
+    callback table-button-clicked();
+    callback toggle-blocks-popover();
+    callback toggle-find-bar();
+
+    // Floating Secondary Capsule callbacks
+    callback toggle-pin();
+    callback request-move-folder();
+    callback request-delete();
+    callback request-restore();
+    callback request-permanent-delete();
+    callback toggle-theme();
+
+    // Active link pill callbacks
+    callback open-url(string);
+    callback open-link-popover();
+    callback remove-link();
+
+    // In-note Find & Replace callbacks
+    callback find-query-changed(string);
+    callback find-next();
+    callback find-prev();
+    callback replace-current(string);
+    callback replace-all(string);
+    callback close-find-bar();
+
+    // Rich-text canvas callbacks
     callback canvas-resized(length, length);
     callback canvas-focus-changed(bool);
-    callback canvas-pointer-down(length, length, bool);
+    callback canvas-pointer-down(length, length, bool, bool);
+    callback canvas-pointer-hover(length, length);
     callback canvas-pointer-move(length, length);
     callback canvas-pointer-up();
     callback canvas-scroll(length);
     callback canvas-set-scroll(length);
     callback canvas-key-pressed(string, bool, bool, bool, bool) -> bool;
 
-    callback request-move-folder();
-    callback request-restore();
-    callback request-permanent-delete();
     callback request-new-note();
+    callback toggle-word-count();
 
     public function focus-canvas() {
         canvas-focus.focus();
     }
 
+    public function focus-find-input() {
+        find-input.focus();
+    }
+
+    private property <bool> has-active-format:
+        root.format-popover-open
+        || root.fmt.bold
+        || root.fmt.italic
+        || root.fmt.underline
+        || root.fmt.strikethrough
+        || root.fmt.code
+        || root.fmt.highlight != ""
+        || (root.fmt.block-style != "" && root.fmt.block-style != "body");
+
     background: Theme.bg-editor;
 
     animate background { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
 
-    // Empty state when no note is selected (smooth fade + gentle rise)
-    Rectangle {
-        visible: self.opacity > 0.01;
-        opacity: root.has-note ? 0.0 : 1.0;
-        y: root.has-note ? 10px : 0px;
-        width: root.width;
-        height: root.height;
-        background: transparent;
+    VerticalLayout {
+        spacing: 0px;
 
-        animate opacity { duration: 210ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
-        animate y { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
-
-        VerticalLayout {
-            alignment: center;
-            spacing: 14px;
-            padding: 32px;
+        // Airy borderless header row carrying Modern Apple Notes Floating Pill Toolbar Groups
+        Rectangle {
+            height: 54px;
+            background: transparent;
 
             HorizontalLayout {
-                alignment: center;
-                Rectangle {
-                    width: 60px;
-                    height: 60px;
-                    border-radius: 16px;
-                    background: Theme.bg-toolbar;
-                    border-width: 1px;
-                    border-color: Theme.border;
+                padding-left: 20px;
+                padding-right: 20px;
+                padding-top: 8px;
+                padding-bottom: 4px;
+                spacing: 12px;
+                alignment: space-between;
 
-                    animate background { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
-                    animate border-color { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+                // Left Floating Capsule: Formatting Tools (Aa, Checklist/List, Table, Divider/Code, Find)
+                if root.has-note && !root.is-deleted: VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        height: 36px;
+                        border-radius: Theme.radius-pill;
+                        background: Theme.bg-capsule;
+                        border-width: 1px;
+                        border-color: Theme.border-capsule;
+                        drop-shadow-blur: 14px;
+                        drop-shadow-offset-y: 3px;
+                        drop-shadow-color: Theme.shadow-capsule;
 
-                    HorizontalLayout {
-                        alignment: center;
-                        VerticalLayout {
+                        animate background { duration: 200ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+                        animate border-color { duration: 200ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+
+                        HorizontalLayout {
+                            padding-left: 4px;
+                            padding-right: 4px;
+                            spacing: 2px;
                             alignment: center;
-                            ComposeIcon {
-                                size: 26px;
-                                icon-color: Theme.accent;
+
+                            // Aa — Text Styles, Marks, Highlight & Links
+                            VerticalLayout {
+                                alignment: center;
+                                CapsuleButton {
+                                    btn-width: 38px;
+                                    btn-height: 28px;
+                                    active: root.has-active-format;
+                                    clicked => { root.toggle-format-popover(); }
+
+                                    Text {
+                                        text: "Aa";
+                                        color: root.has-active-format ? Theme.accent : Theme.text-primary;
+                                        font-size: 13px;
+                                        font-weight: 700;
+                                        vertical-alignment: center;
+
+                                        animate color { duration: 180ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+                                    }
+                                }
+                            }
+
+                            // Checklist & Lists
+                            VerticalLayout {
+                                alignment: center;
+                                CapsuleButton {
+                                    btn-width: 32px;
+                                    btn-height: 28px;
+                                    active: root.list-popover-open || root.fmt.list-type != "";
+                                    clicked => { root.toggle-list-popover(); }
+
+                                    ChecklistIcon {
+                                        size: 15px;
+                                        icon-color: (root.list-popover-open || root.fmt.list-type != "")
+                                            ? Theme.accent
+                                            : Theme.text-secondary;
+                                    }
+                                }
+                            }
+
+                            // Table (insert or edit rows/columns when inside table)
+                            VerticalLayout {
+                                alignment: center;
+                                CapsuleButton {
+                                    btn-width: 32px;
+                                    btn-height: 28px;
+                                    active: root.table-popover-open || root.fmt.is-table;
+                                    clicked => { root.table-button-clicked(); }
+
+                                    TableIcon {
+                                        size: 15px;
+                                        icon-color: (root.table-popover-open || root.fmt.is-table)
+                                            ? Theme.accent
+                                            : Theme.text-secondary;
+                                    }
+                                }
+                            }
+
+                            // Structured Blocks (Code Block, Blockquote, Divider)
+                            VerticalLayout {
+                                alignment: center;
+                                CapsuleButton {
+                                    btn-width: 32px;
+                                    btn-height: 28px;
+                                    active: root.blocks-popover-open || root.fmt.is-code-block || root.fmt.is-blockquote;
+                                    clicked => { root.toggle-blocks-popover(); }
+
+                                    CodeIcon {
+                                        size: 15px;
+                                        icon-color: (root.blocks-popover-open || root.fmt.is-code-block || root.fmt.is-blockquote)
+                                            ? Theme.accent
+                                            : Theme.text-secondary;
+                                    }
+                                }
+                            }
+
+                            // Subtle inner divider before Find
+                            VerticalLayout {
+                                alignment: center;
+                                padding-left: 3px;
+                                padding-right: 3px;
+                                Rectangle {
+                                    width: 1px;
+                                    height: 15px;
+                                    background: Theme.pane-divider;
+                                }
+                            }
+
+                            // In-Note Find & Replace (Ctrl+F)
+                            VerticalLayout {
+                                alignment: center;
+                                CapsuleButton {
+                                    btn-width: 32px;
+                                    btn-height: 28px;
+                                    active: root.find-bar-open;
+                                    clicked => { root.toggle-find-bar(); }
+
+                                    SearchIcon {
+                                        size: 14.5px;
+                                        icon-color: root.find-bar-open ? Theme.accent : Theme.text-secondary;
+                                    }
+                                }
                             }
                         }
                     }
                 }
-            }
 
-            Text {
-                text: "No Note Selected";
-                color: Theme.text-primary;
-                font-size: 18px;
-                font-weight: 600;
-                horizontal-alignment: center;
+                // Spacer when no formatting capsule is rendered so secondary capsule stays right-aligned
+                if !root.has-note || root.is-deleted: Rectangle { width: 1px; }
 
-                animate color { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
-            }
+                // Right Floating Capsule: Secondary Actions (Pin, Move to Folder, Delete, Theme Toggle)
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        height: 36px;
+                        border-radius: Theme.radius-pill;
+                        background: Theme.bg-capsule;
+                        border-width: 1px;
+                        border-color: Theme.border-capsule;
+                        drop-shadow-blur: 14px;
+                        drop-shadow-offset-y: 3px;
+                        drop-shadow-color: Theme.shadow-capsule;
 
-            Text {
-                text: "Select a note from the list or start a fresh page.";
-                color: Theme.text-secondary;
-                font-size: 13.5px;
-                horizontal-alignment: center;
+                        animate background { duration: 200ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+                        animate border-color { duration: 200ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
 
-                animate color { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
-            }
-
-            HorizontalLayout {
-                alignment: center;
-                padding-top: 4px;
-
-                Rectangle {
-                    height: 36px;
-                    border-radius: Theme.radius-md;
-                    background: create-ta.pressed ? Theme.accent-hover
-                              : create-ta.has-hover ? Theme.accent-hover
-                              : Theme.accent;
-                    transform-scale: create-ta.pressed ? 0.95 : (create-ta.has-hover ? 1.02 : 1.0);
-
-                    animate background { duration: 180ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
-                    animate transform-scale { duration: 130ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
-
-                    create-ta := TouchArea {
-                        mouse-cursor: pointer;
-                        clicked => { root.request-new-note(); }
-                    }
-
-                    HorizontalLayout {
-                        padding-left: 16px;
-                        padding-right: 18px;
-                        spacing: 7px;
-                        alignment: center;
-
-                        VerticalLayout {
+                        HorizontalLayout {
+                            padding-left: 4px;
+                            padding-right: 4px;
+                            spacing: 2px;
                             alignment: center;
-                            IconSlot {
-                                slot-width: 15px;
-                                slot-height: 15px;
-                                ComposeIcon {
-                                    size: 14px;
-                                    icon-color: Theme.accent-text;
+
+                            if root.has-note && !root.is-deleted: HorizontalLayout {
+                                spacing: 2px;
+                                alignment: center;
+
+                                VerticalLayout {
+                                    alignment: center;
+                                    CapsuleButton {
+                                        btn-width: 32px;
+                                        btn-height: 28px;
+                                        active: root.is-pinned;
+                                        clicked => { root.toggle-pin(); }
+
+                                        PinIcon {
+                                            size: 15px;
+                                            filled: root.is-pinned;
+                                            icon-color: root.is-pinned ? Theme.accent : Theme.text-secondary;
+                                        }
+                                    }
+                                }
+
+                                VerticalLayout {
+                                    alignment: center;
+                                    CapsuleButton {
+                                        btn-width: 32px;
+                                        btn-height: 28px;
+                                        clicked => { root.request-move-folder(); }
+
+                                        MoveFolderIcon {
+                                            size: 15px;
+                                            icon-color: Theme.text-secondary;
+                                        }
+                                    }
+                                }
+
+                                VerticalLayout {
+                                    alignment: center;
+                                    CapsuleButton {
+                                        btn-width: 32px;
+                                        btn-height: 28px;
+                                        danger: true;
+                                        clicked => { root.request-delete(); }
+
+                                        TrashIcon {
+                                            size: 15px;
+                                            icon-color: Theme.text-secondary;
+                                        }
+                                    }
+                                }
+
+                                VerticalLayout {
+                                    alignment: center;
+                                    padding-left: 3px;
+                                    padding-right: 3px;
+                                    Rectangle {
+                                        width: 1px;
+                                        height: 15px;
+                                        background: Theme.pane-divider;
+                                    }
                                 }
                             }
-                        }
 
-                        Text {
-                            text: "New Note";
-                            color: Theme.accent-text;
-                            font-size: 13.5px;
-                            font-weight: 600;
-                            vertical-alignment: center;
+                            if root.has-note && root.is-deleted: HorizontalLayout {
+                                spacing: 2px;
+                                alignment: center;
+
+                                VerticalLayout {
+                                    alignment: center;
+                                    CapsuleButton {
+                                        btn-width: 32px;
+                                        btn-height: 28px;
+                                        clicked => { root.request-restore(); }
+
+                                        RestoreIcon {
+                                            size: 15px;
+                                            icon-color: Theme.accent;
+                                        }
+                                    }
+                                }
+
+                                VerticalLayout {
+                                    alignment: center;
+                                    CapsuleButton {
+                                        btn-width: 32px;
+                                        btn-height: 28px;
+                                        danger: true;
+                                        clicked => { root.request-permanent-delete(); }
+
+                                        TrashIcon {
+                                            size: 15px;
+                                            icon-color: Theme.danger;
+                                        }
+                                    }
+                                }
+
+                                VerticalLayout {
+                                    alignment: center;
+                                    padding-left: 3px;
+                                    padding-right: 3px;
+                                    Rectangle {
+                                        width: 1px;
+                                        height: 15px;
+                                        background: Theme.pane-divider;
+                                    }
+                                }
+                            }
+
+                            // Adaptive Light / Dark Theme Toggle
+                            VerticalLayout {
+                                alignment: center;
+                                CapsuleButton {
+                                    btn-width: 32px;
+                                    btn-height: 28px;
+                                    clicked => { root.toggle-theme(); }
+
+                                    if Theme.dark: SunIcon {
+                                        size: 15.5px;
+                                        icon-color: Theme.accent;
+                                    }
+                                    if !Theme.dark: MoonIcon {
+                                        size: 14.5px;
+                                        icon-color: Theme.text-secondary;
+                                    }
+                                }
+                            }
                         }
                     }
                 }
             }
         }
-    }
 
-    // Active rich-text canvas workspace (visibility-driven so focus-canvas() can target canvas-focus)
-    Rectangle {
-        visible: root.has-note;
-        opacity: !root.has-note ? 0.0 : (root.note-transitioning ? 0.25 : 1.0);
-        y: root.note-transitioning ? 8px : 0px;
+        // Seamless writing workspace area (Empty State + Active Canvas)
+        Rectangle {
+            vertical-stretch: 1;
+            background: transparent;
 
-        animate opacity { duration: 210ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
-        animate y { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+            // Empty state when no note is selected (smooth fade + gentle rise)
+            Rectangle {
+                visible: self.opacity > 0.01;
+                opacity: root.has-note ? 0.0 : 1.0;
+                y: root.has-note ? 10px : 0px;
+                width: parent.width;
+                height: parent.height;
+                background: transparent;
 
-        VerticalLayout {
-            x: 0px;
-            y: 0px;
-            width: root.width;
-            height: root.height;
-            spacing: 0px;
+                animate opacity { duration: 210ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+                animate y { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
 
-            // Read-only recovery banner for Recently Deleted notes
-            if root.is-deleted: Rectangle {
-                height: 46px;
-                background: Theme.bg-banner;
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 14px;
+                    padding: 32px;
 
-                animate background { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+                    HorizontalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 60px;
+                            height: 60px;
+                            border-radius: 18px;
+                            background: Theme.bg-capsule;
+                            border-width: 1px;
+                            border-color: Theme.border-capsule;
+                            drop-shadow-blur: 14px;
+                            drop-shadow-offset-y: 4px;
+                            drop-shadow-color: Theme.shadow-capsule;
 
-                HorizontalLayout {
-                    padding-left: 20px;
-                    padding-right: 16px;
-                    spacing: 12px;
-                    alignment: space-between;
+                            animate background { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+                            animate border-color { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+
+                            HorizontalLayout {
+                                alignment: center;
+                                VerticalLayout {
+                                    alignment: center;
+                                    ComposeIcon {
+                                        size: 26px;
+                                        icon-color: Theme.accent;
+                                    }
+                                }
+                            }
+                        }
+                    }
 
                     Text {
-                        text: "This note is in Recently Deleted and is read-only.";
+                        text: "No Note Selected";
                         color: Theme.text-primary;
-                        font-size: 13px;
-                        font-weight: 500;
-                        vertical-alignment: center;
-                        overflow: elide;
-                        horizontal-stretch: 1;
+                        font-size: 18px;
+                        font-weight: 600;
+                        horizontal-alignment: center;
+
+                        animate color { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+                    }
+
+                    Text {
+                        text: "Select a note from the list or start a fresh page.";
+                        color: Theme.text-secondary;
+                        font-size: 13.5px;
+                        horizontal-alignment: center;
 
                         animate color { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
                     }
 
                     HorizontalLayout {
-                        spacing: 8px;
-                        alignment: end;
-
-                        VerticalLayout {
-                            alignment: center;
-                            Rectangle {
-                                height: 28px;
-                                border-radius: Theme.radius-sm;
-                                background: restore-ta.pressed ? Theme.accent-hover
-                                          : restore-ta.has-hover ? Theme.accent-hover
-                                          : Theme.accent;
-                                transform-scale: restore-ta.pressed ? 0.95 : 1.0;
-
-                                animate background { duration: 160ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
-                                animate transform-scale { duration: 120ms; easing: ease-out; }
-
-                                restore-ta := TouchArea {
-                                    mouse-cursor: pointer;
-                                    clicked => { root.request-restore(); }
-                                }
-
-                                HorizontalLayout {
-                                    padding-left: 10px;
-                                    padding-right: 11px;
-                                    spacing: 6px;
-                                    alignment: center;
-
-                                    VerticalLayout {
-                                        alignment: center;
-                                        IconSlot {
-                                            slot-width: 14px;
-                                            slot-height: 14px;
-                                            RestoreIcon {
-                                                size: 13px;
-                                                icon-color: Theme.accent-text;
-                                            }
-                                        }
-                                    }
-                                    Text {
-                                        text: "Restore";
-                                        color: Theme.accent-text;
-                                        font-size: 12.5px;
-                                        font-weight: 600;
-                                        vertical-alignment: center;
-                                    }
-                                }
-                            }
-                        }
-
-                        VerticalLayout {
-                            alignment: center;
-                            Rectangle {
-                                height: 28px;
-                                border-radius: Theme.radius-sm;
-                                background: perm-ta.pressed ? Theme.danger-bg
-                                          : perm-ta.has-hover ? Theme.danger-bg
-                                          : transparent;
-                                border-width: 1px;
-                                border-color: Theme.danger;
-                                transform-scale: perm-ta.pressed ? 0.95 : 1.0;
-
-                                animate background { duration: 160ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
-                                animate transform-scale { duration: 120ms; easing: ease-out; }
-
-                                perm-ta := TouchArea {
-                                    mouse-cursor: pointer;
-                                    clicked => { root.request-permanent-delete(); }
-                                }
-
-                                HorizontalLayout {
-                                    padding-left: 10px;
-                                    padding-right: 11px;
-                                    spacing: 6px;
-                                    alignment: center;
-
-                                    VerticalLayout {
-                                        alignment: center;
-                                        IconSlot {
-                                            slot-width: 14px;
-                                            slot-height: 14px;
-                                            TrashIcon {
-                                                size: 13px;
-                                                icon-color: Theme.danger;
-                                            }
-                                        }
-                                    }
-                                    Text {
-                                        text: "Delete Forever";
-                                        color: Theme.danger;
-                                        font-size: 12.5px;
-                                        font-weight: 600;
-                                        vertical-alignment: center;
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Subtle Apple-Notes-style metadata header strip
-            Rectangle {
-                height: 40px;
-                background: Theme.bg-editor;
-
-                animate background { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
-
-                HorizontalLayout {
-                    padding-top: 6px;
-                    padding-left: 20px;
-                    padding-right: 20px;
-                    spacing: 10px;
-                    alignment: center;
-
-                    Text {
-                        text: root.meta-timestamp;
-                        color: Theme.text-tertiary;
-                        font-size: 12px;
-                        vertical-alignment: center;
-
-                        animate color { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
-                    }
-
-                    if !root.is-deleted: VerticalLayout {
                         alignment: center;
+                        padding-top: 4px;
+
                         Rectangle {
-                            height: 22px;
-                            border-radius: 11px;
-                            background: folder-ta.pressed ? Theme.bg-selected-nav
-                                      : folder-ta.has-hover ? Theme.bg-hover
-                                      : Theme.bg-toolbar;
-                            border-width: 1px;
-                            border-color: folder-ta.has-hover ? Theme.border : Theme.border-subtle;
-                            transform-scale: folder-ta.pressed ? 0.95 : 1.0;
+                            height: 36px;
+                            border-radius: Theme.radius-pill;
+                            background: create-ta.pressed ? Theme.accent-hover
+                                      : create-ta.has-hover ? Theme.accent-hover
+                                      : Theme.accent;
+                            transform-scale: create-ta.pressed ? 0.95 : (create-ta.has-hover ? 1.02 : 1.0);
 
                             animate background { duration: 180ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
-                            animate border-color { duration: 180ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
-                            animate transform-scale { duration: 120ms; easing: ease-out; }
+                            animate transform-scale { duration: 130ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
 
-                            folder-ta := TouchArea {
+                            create-ta := TouchArea {
                                 mouse-cursor: pointer;
-                                clicked => { root.request-move-folder(); }
+                                clicked => { root.request-new-note(); }
                             }
 
                             HorizontalLayout {
-                                padding-left: 8px;
-                                padding-right: 9px;
-                                spacing: 5px;
+                                padding-left: 16px;
+                                padding-right: 18px;
+                                spacing: 7px;
                                 alignment: center;
 
                                 VerticalLayout {
                                     alignment: center;
                                     IconSlot {
-                                        slot-width: 12px;
-                                        slot-height: 12px;
-                                        FolderIcon {
-                                            size: 11px;
-                                            icon-color: Theme.accent;
+                                        slot-width: 15px;
+                                        slot-height: 15px;
+                                        ComposeIcon {
+                                            size: 14px;
+                                            icon-color: Theme.accent-text;
                                         }
                                     }
                                 }
+
                                 Text {
-                                    text: root.folder-name != "" ? root.folder-name : "All Notes";
-                                    color: Theme.text-secondary;
-                                    font-size: 11.5px;
+                                    text: "New Note";
+                                    color: Theme.accent-text;
+                                    font-size: 13.5px;
+                                    font-weight: 600;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Active rich-text canvas workspace (visibility-driven so focus-canvas() can target canvas-focus)
+            Rectangle {
+                visible: root.has-note;
+                opacity: !root.has-note ? 0.0 : (root.note-transitioning ? 0.25 : 1.0);
+                y: root.note-transitioning ? 8px : 0px;
+                width: parent.width;
+                height: parent.height;
+                background: transparent;
+
+                animate opacity { duration: 210ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+                animate y { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+
+                VerticalLayout {
+                    width: parent.width;
+                    height: parent.height;
+                    spacing: 0px;
+
+                    // Soft inset recovery pill for Recently Deleted notes
+                    if root.is-deleted: HorizontalLayout {
+                        padding-left: 24px;
+                        padding-right: 24px;
+                        padding-top: 2px;
+                        padding-bottom: 6px;
+
+                        Rectangle {
+                            height: 44px;
+                            border-radius: Theme.radius-md;
+                            background: Theme.bg-banner;
+                            border-width: 1px;
+                            border-color: Theme.border-capsule;
+
+                            animate background { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+
+                            HorizontalLayout {
+                                padding-left: 16px;
+                                padding-right: 12px;
+                                spacing: 12px;
+                                alignment: space-between;
+
+                                Text {
+                                    text: "This note is in Recently Deleted and is read-only.";
+                                    color: Theme.text-primary;
+                                    font-size: 12.5px;
                                     font-weight: 500;
                                     vertical-alignment: center;
+                                    overflow: elide;
+                                    horizontal-stretch: 1;
 
                                     animate color { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
                                 }
+
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    alignment: end;
+
+                                    VerticalLayout {
+                                        alignment: center;
+                                        Rectangle {
+                                            height: 28px;
+                                            border-radius: 14px;
+                                            background: restore-ta.pressed ? Theme.accent-hover
+                                                      : restore-ta.has-hover ? Theme.accent-hover
+                                                      : Theme.accent;
+                                            transform-scale: restore-ta.pressed ? 0.95 : 1.0;
+
+                                            animate background { duration: 160ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+                                            animate transform-scale { duration: 120ms; easing: ease-out; }
+
+                                            restore-ta := TouchArea {
+                                                mouse-cursor: pointer;
+                                                clicked => { root.request-restore(); }
+                                            }
+
+                                            HorizontalLayout {
+                                                padding-left: 11px;
+                                                padding-right: 12px;
+                                                spacing: 6px;
+                                                alignment: center;
+
+                                                VerticalLayout {
+                                                    alignment: center;
+                                                    IconSlot {
+                                                        slot-width: 14px;
+                                                        slot-height: 14px;
+                                                        RestoreIcon {
+                                                            size: 13px;
+                                                            icon-color: Theme.accent-text;
+                                                        }
+                                                    }
+                                                }
+                                                Text {
+                                                    text: "Restore";
+                                                    color: Theme.accent-text;
+                                                    font-size: 12.5px;
+                                                    font-weight: 600;
+                                                    vertical-alignment: center;
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    VerticalLayout {
+                                        alignment: center;
+                                        Rectangle {
+                                            height: 28px;
+                                            border-radius: 14px;
+                                            background: perm-ta.pressed ? Theme.danger-bg
+                                                      : perm-ta.has-hover ? Theme.danger-bg
+                                                      : transparent;
+                                            border-width: 1px;
+                                            border-color: Theme.danger;
+                                            transform-scale: perm-ta.pressed ? 0.95 : 1.0;
+
+                                            animate background { duration: 160ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+                                            animate transform-scale { duration: 120ms; easing: ease-out; }
+
+                                            perm-ta := TouchArea {
+                                                mouse-cursor: pointer;
+                                                clicked => { root.request-permanent-delete(); }
+                                            }
+
+                                            HorizontalLayout {
+                                                padding-left: 11px;
+                                                padding-right: 12px;
+                                                spacing: 6px;
+                                                alignment: center;
+
+                                                VerticalLayout {
+                                                    alignment: center;
+                                                    IconSlot {
+                                                        slot-width: 14px;
+                                                        slot-height: 14px;
+                                                        TrashIcon {
+                                                            size: 13px;
+                                                            icon-color: Theme.danger;
+                                                        }
+                                                    }
+                                                }
+                                                Text {
+                                                    text: "Delete Forever";
+                                                    color: Theme.danger;
+                                                    font-size: 12.5px;
+                                                    font-weight: 600;
+                                                    vertical-alignment: center;
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
 
-                    // Animated Saved / Saving status pill
-                    if root.save-status != "": VerticalLayout {
-                        alignment: center;
-                        Rectangle {
-                            height: 20px;
-                            border-radius: 10px;
-                            background: root.save-status == "Saving…"
-                                ? Theme.bg-banner
-                                : Theme.bg-toolbar;
-                            border-width: 1px;
-                            border-color: root.save-status == "Saving…"
-                                ? Theme.accent
-                                : Theme.border-subtle;
-                            opacity: root.save-status == "Saving…" ? 1.0 : 0.85;
-                            transform-scale: root.save-status == "Saving…" ? 1.04 : 1.0;
+                    // Airy centered metadata strip (timestamp, clickable folder pill, save status)
+                    Rectangle {
+                        height: 30px;
+                        background: transparent;
 
-                            animate background { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
-                            animate border-color { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
-                            animate opacity { duration: 220ms; easing: ease-out; }
-                            animate transform-scale { duration: 180ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+                        HorizontalLayout {
+                            padding-left: 20px;
+                            padding-right: 20px;
+                            spacing: 10px;
+                            alignment: center;
+
+                            Text {
+                                text: root.meta-timestamp;
+                                color: Theme.text-tertiary;
+                                font-size: 12px;
+                                vertical-alignment: center;
+
+                                animate color { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+                            }
+
+                            if !root.is-deleted: VerticalLayout {
+                                alignment: center;
+                                Rectangle {
+                                    height: 22px;
+                                    border-radius: 11px;
+                                    background: folder-ta.pressed ? Theme.bg-selected-nav
+                                              : folder-ta.has-hover ? Theme.bg-hover
+                                              : Theme.bg-capsule;
+                                    border-width: 1px;
+                                    border-color: folder-ta.has-hover ? Theme.border : Theme.border-capsule;
+                                    transform-scale: folder-ta.pressed ? 0.95 : 1.0;
+
+                                    animate background { duration: 180ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+                                    animate border-color { duration: 180ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+                                    animate transform-scale { duration: 120ms; easing: ease-out; }
+
+                                    folder-ta := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => { root.request-move-folder(); }
+                                    }
+
+                                    HorizontalLayout {
+                                        padding-left: 8px;
+                                        padding-right: 9px;
+                                        spacing: 5px;
+                                        alignment: center;
+
+                                        VerticalLayout {
+                                            alignment: center;
+                                            IconSlot {
+                                                slot-width: 12px;
+                                                slot-height: 12px;
+                                                FolderIcon {
+                                                    size: 11px;
+                                                    icon-color: Theme.accent;
+                                                }
+                                            }
+                                        }
+                                        Text {
+                                            text: root.folder-name != "" ? root.folder-name : "All Notes";
+                                            color: Theme.text-secondary;
+                                            font-size: 11.5px;
+                                            font-weight: 500;
+                                            vertical-alignment: center;
+
+                                            animate color { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+                                        }
+                                    }
+                                }
+                            }
+
+                            if root.save-status != "": VerticalLayout {
+                                alignment: center;
+                                Rectangle {
+                                    height: 20px;
+                                    border-radius: 10px;
+                                    background: root.save-status == "Saving…"
+                                        ? Theme.bg-banner
+                                        : Theme.bg-capsule;
+                                    border-width: 1px;
+                                    border-color: root.save-status == "Saving…"
+                                        ? Theme.accent
+                                        : Theme.border-capsule;
+                                    opacity: root.save-status == "Saving…" ? 1.0 : 0.85;
+                                    transform-scale: root.save-status == "Saving…" ? 1.04 : 1.0;
+
+                                    animate background { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+                                    animate border-color { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+                                    animate opacity { duration: 220ms; easing: ease-out; }
+                                    animate transform-scale { duration: 180ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+
+                                    HorizontalLayout {
+                                        padding-left: 7px;
+                                        padding-right: 8px;
+                                        spacing: 4px;
+                                        alignment: center;
+
+                                        if root.save-status == "Saved": VerticalLayout {
+                                            alignment: center;
+                                            IconSlot {
+                                                slot-width: 11px;
+                                                slot-height: 11px;
+                                                CheckIcon {
+                                                    size: 10px;
+                                                    icon-color: Theme.success;
+                                                }
+                                            }
+                                        }
+
+                                        Text {
+                                            text: root.save-status;
+                                            color: root.save-status == "Saving…" ? Theme.accent : Theme.text-tertiary;
+                                            font-size: 11px;
+                                            font-weight: 500;
+                                            vertical-alignment: center;
+
+                                            animate color { duration: 200ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Compact contextual Active Link Pill when caret sits inside a link
+                    if root.fmt.has-link && !root.is-deleted: HorizontalLayout {
+                        padding-top: 4px;
+                        padding-bottom: 2px;
+                        padding-left: 20px;
+                        padding-right: 20px;
+                        alignment: center;
+
+                        Rectangle {
+                            height: 28px;
+                            border-radius: 14px;
+                            background: Theme.bg-capsule;
+                            border-width: 1px;
+                            border-color: Theme.border-capsule;
+                            drop-shadow-blur: 10px;
+                            drop-shadow-offset-y: 2px;
+                            drop-shadow-color: Theme.shadow-capsule;
 
                             HorizontalLayout {
-                                padding-left: 7px;
-                                padding-right: 8px;
-                                spacing: 4px;
+                                padding-left: 10px;
+                                padding-right: 6px;
+                                spacing: 8px;
                                 alignment: center;
 
-                                if root.save-status == "Saved": VerticalLayout {
+                                VerticalLayout {
                                     alignment: center;
-                                    IconSlot {
-                                        slot-width: 11px;
-                                        slot-height: 11px;
-                                        CheckIcon {
-                                            size: 10px;
-                                            icon-color: Theme.success;
+                                    LinkIcon { size: 12px; icon-color: Theme.accent; }
+                                }
+
+                                Text {
+                                    text: root.fmt.link-url;
+                                    color: Theme.text-secondary;
+                                    font-size: 11.5px;
+                                    max-width: 240px;
+                                    overflow: elide;
+                                    vertical-alignment: center;
+                                }
+
+                                Rectangle {
+                                    height: 20px;
+                                    border-radius: 10px;
+                                    background: open-pill-ta.has-hover ? Theme.bg-capsule-active : transparent;
+
+                                    open-pill-ta := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => { root.open-url(root.fmt.link-url); }
+                                    }
+
+                                    HorizontalLayout {
+                                        padding-left: 7px;
+                                        padding-right: 7px;
+                                        spacing: 4px;
+                                        alignment: center;
+
+                                        Text {
+                                            text: "Open";
+                                            color: Theme.accent;
+                                            font-size: 11.5px;
+                                            font-weight: 600;
+                                            vertical-alignment: center;
+                                        }
+                                        VerticalLayout {
+                                            alignment: center;
+                                            ExternalLinkIcon { size: 10.5px; icon-color: Theme.accent; }
                                         }
                                     }
                                 }
 
-                                Text {
-                                    text: root.save-status;
-                                    color: root.save-status == "Saving…" ? Theme.accent : Theme.text-tertiary;
-                                    font-size: 11px;
-                                    font-weight: 500;
-                                    vertical-alignment: center;
+                                Rectangle {
+                                    height: 20px;
+                                    border-radius: 10px;
+                                    background: edit-pill-ta.has-hover ? Theme.bg-hover : transparent;
 
-                                    animate color { duration: 200ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+                                    edit-pill-ta := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => { root.open-link-popover(); }
+                                    }
+
+                                    HorizontalLayout {
+                                        padding-left: 7px;
+                                        padding-right: 7px;
+                                        alignment: center;
+
+                                        Text {
+                                            text: "Edit";
+                                            color: Theme.text-primary;
+                                            font-size: 11.5px;
+                                            font-weight: 500;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                }
+
+                                VerticalLayout {
+                                    alignment: center;
+                                    IconButton {
+                                        btn-size: 20px;
+                                        corner-radius: 10px;
+                                        danger: true;
+                                        clicked => { root.remove-link(); }
+                                        CloseIcon { size: 10px; icon-color: Theme.text-secondary; }
+                                    }
                                 }
                             }
                         }
                     }
-                }
-            }
 
-            // Native HiDPI cosmic-text + tiny-skia rich editing surface
-            canvas-box := Rectangle {
-                vertical-stretch: 1;
-                clip: true;
-                background: Theme.bg-editor;
-
-                animate background { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
-
-                changed width => { root.canvas-resized(self.width, self.height); }
-                changed height => { root.canvas-resized(self.width, self.height); }
-
-                canvas-focus := FocusScope {
-                    x: 0px;
-                    y: 0px;
-                    width: parent.width;
-                    height: parent.height;
-
-                    changed has-focus => { root.canvas-focus-changed(self.has-focus); }
-
-                    key-pressed(event) => {
-                        if root.canvas-key-pressed(
-                            event.text,
-                            event.modifiers.control,
-                            event.modifiers.shift,
-                            event.modifiers.alt,
-                            event.modifiers.meta,
-                        ) {
-                            accept
-                        } else {
-                            reject
-                        }
-                    }
-
-                    Image {
-                        x: 0px;
-                        y: 0px;
-                        width: parent.width;
-                        height: parent.height;
-                        source: root.canvas-image;
-                        image-fit: fill;
-                    }
-
-                    canvas-touch := TouchArea {
-                        x: 0px;
-                        y: 0px;
-                        width: parent.width - 12px;
-                        height: parent.height;
-                        mouse-cursor: text;
-
-                        pointer-event(ev) => {
-                            if ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left {
-                                canvas-focus.focus();
-                                root.canvas-pointer-down(self.mouse-x, self.mouse-y, root.shift-held);
-                            } else if ev.kind == PointerEventKind.up || ev.kind == PointerEventKind.cancel {
-                                root.canvas-pointer-up();
-                            } else if ev.kind == PointerEventKind.move && self.pressed {
-                                root.canvas-pointer-move(self.mouse-x, self.mouse-y);
-                            }
-                        }
-
-                        scroll-event(ev) => {
-                            root.canvas-scroll(-ev.delta-y);
-                            accept
-                        }
-                    }
-                }
-
-                // Minimal native overlay scrollbar when content overflows viewport
-                if root.canvas-content-height > root.canvas-viewport-height + 2px: scrollbar-track := Rectangle {
-                    property <length> max-scroll: max(1px, root.canvas-content-height - root.canvas-viewport-height);
-                    property <length> track-h: max(1px, parent.height - 16px);
-                    property <length> thumb-h: clamp(
-                        self.track-h * (root.canvas-viewport-height / max(1px, root.canvas-content-height)),
-                        32px,
-                        self.track-h
-                    );
-                    property <length> thumb-y: (self.track-h - self.thumb-h) * clamp(root.canvas-scroll-y / self.max-scroll, 0, 1);
-
-                    x: parent.width - 12px;
-                    y: 8px;
-                    width: 10px;
-                    height: self.track-h;
-                    background: transparent;
-
-                    sb-ta := TouchArea {
-                        mouse-cursor: pointer;
-
-                        pointer-event(ev) => {
-                            if (ev.kind == PointerEventKind.down || (ev.kind == PointerEventKind.move && self.pressed))
-                                && scrollbar-track.track-h > scrollbar-track.thumb-h
-                            {
-                                root.canvas-set-scroll(
-                                    scrollbar-track.max-scroll
-                                    * clamp((self.mouse-y - scrollbar-track.thumb-h / 2) / (scrollbar-track.track-h - scrollbar-track.thumb-h), 0, 1)
-                                );
-                            }
-                        }
-                    }
-
-                    Rectangle {
-                        x: 2px;
-                        y: scrollbar-track.thumb-y;
-                        width: sb-ta.has-hover || sb-ta.pressed ? 6px : 4px;
-                        height: scrollbar-track.thumb-h;
-                        border-radius: 3px;
-                        background: sb-ta.pressed ? Theme.accent
-                                  : sb-ta.has-hover ? Theme.text-secondary
-                                  : Theme.border;
-
-                        animate width { duration: 140ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
-                        animate background { duration: 160ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
-                    }
-                }
-            }
-
-            // Subtle status footer
-            Rectangle {
-                height: 30px;
-                background: Theme.bg-editor;
-
-                animate background { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
-
-                VerticalLayout {
-                    Rectangle {
-                        height: 1px;
-                        background: Theme.border-subtle;
+                    // Native HiDPI cosmic-text + tiny-skia rich editing surface
+                    canvas-box := Rectangle {
+                        vertical-stretch: 1;
+                        clip: true;
+                        background: Theme.bg-editor;
 
                         animate background { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
-                    }
 
-                    HorizontalLayout {
-                        padding-left: 20px;
-                        padding-right: 20px;
-                        alignment: space-between;
+                        changed width => { root.canvas-resized(self.width, self.height); }
+                        changed height => { root.canvas-resized(self.width, self.height); }
 
-                        Text {
-                            text: "Ctrl+N New  ·  Ctrl+Z Undo  ·  Ctrl+F Search  ·  Ctrl+\\ Sidebar";
-                            color: Theme.text-tertiary;
-                            font-size: 11px;
-                            vertical-alignment: center;
+                        canvas-focus := FocusScope {
+                            x: 0px;
+                            y: 0px;
+                            width: parent.width;
+                            height: parent.height;
 
-                            animate color { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+                            changed has-focus => { root.canvas-focus-changed(self.has-focus); }
+
+                            key-pressed(event) => {
+                                if root.canvas-key-pressed(
+                                    event.text,
+                                    event.modifiers.control,
+                                    event.modifiers.shift,
+                                    event.modifiers.alt,
+                                    event.modifiers.meta,
+                                ) {
+                                    accept
+                                } else {
+                                    reject
+                                }
+                            }
+
+                            Image {
+                                x: 0px;
+                                y: 0px;
+                                width: parent.width;
+                                height: parent.height;
+                                source: root.canvas-image;
+                                image-fit: fill;
+                            }
+
+                            canvas-touch := TouchArea {
+                                x: 0px;
+                                y: 0px;
+                                width: parent.width - 12px;
+                                height: parent.height;
+                                mouse-cursor: root.over-table-divider ? col-resize : text;
+
+                                pointer-event(ev) => {
+                                    if ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left {
+                                        canvas-focus.focus();
+                                        root.canvas-pointer-down(
+                                            self.mouse-x,
+                                            self.mouse-y,
+                                            root.shift-held,
+                                            root.ctrl-held,
+                                        );
+                                    } else if ev.kind == PointerEventKind.up || ev.kind == PointerEventKind.cancel {
+                                        root.canvas-pointer-up();
+                                    } else if ev.kind == PointerEventKind.move {
+                                        if self.pressed {
+                                            root.canvas-pointer-move(self.mouse-x, self.mouse-y);
+                                        } else {
+                                            root.canvas-pointer-hover(self.mouse-x, self.mouse-y);
+                                        }
+                                    }
+                                }
+
+                                scroll-event(ev) => {
+                                    root.canvas-scroll(-ev.delta-y);
+                                    accept
+                                }
+                            }
                         }
 
-                        if root.show-word-count: Text {
-                            text: root.word-count + (root.word-count == 1 ? " word" : " words")
-                                + "  ·  "
-                                + root.char-count + (root.char-count == 1 ? " character" : " characters");
-                            color: Theme.text-secondary;
-                            font-size: 11.5px;
-                            vertical-alignment: center;
+                        // Minimal native overlay scrollbar when content overflows viewport
+                        if root.canvas-content-height > root.canvas-viewport-height + 2px: scrollbar-track := Rectangle {
+                            property <length> max-scroll: max(1px, root.canvas-content-height - root.canvas-viewport-height);
+                            property <length> track-h: max(1px, parent.height - 16px);
+                            property <length> thumb-h: clamp(
+                                self.track-h * (root.canvas-viewport-height / max(1px, root.canvas-content-height)),
+                                32px,
+                                self.track-h
+                            );
+                            property <length> thumb-y: (self.track-h - self.thumb-h) * clamp(root.canvas-scroll-y / self.max-scroll, 0, 1);
 
-                            animate color { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+                            x: parent.width - 12px;
+                            y: 8px;
+                            width: 10px;
+                            height: self.track-h;
+                            background: transparent;
+
+                            sb-ta := TouchArea {
+                                mouse-cursor: pointer;
+
+                                pointer-event(ev) => {
+                                    if (ev.kind == PointerEventKind.down || (ev.kind == PointerEventKind.move && self.pressed))
+                                        && scrollbar-track.track-h > scrollbar-track.thumb-h
+                                    {
+                                        root.canvas-set-scroll(
+                                            scrollbar-track.max-scroll
+                                            * clamp((self.mouse-y - scrollbar-track.thumb-h / 2) / (scrollbar-track.track-h - scrollbar-track.thumb-h), 0, 1)
+                                        );
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                x: 2px;
+                                y: scrollbar-track.thumb-y;
+                                width: sb-ta.has-hover || sb-ta.pressed ? 6px : 4px;
+                                height: scrollbar-track.thumb-h;
+                                border-radius: 3px;
+                                background: sb-ta.pressed ? Theme.accent
+                                          : sb-ta.has-hover ? Theme.text-secondary
+                                          : Theme.border;
+
+                                animate width { duration: 140ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+                                animate background { duration: 160ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+                            }
+                        }
+
+                        // Floating In-Note Find & Replace Bar (Ctrl+F)
+                        Rectangle {
+                            visible: self.opacity > 0.01;
+                            opacity: root.find-bar-open ? 1.0 : 0.0;
+                            x: max(12px, parent.width - self.width - 20px);
+                            y: root.find-bar-open ? 6px : -10px;
+                            width: min(376px, parent.width - 24px);
+                            height: (root.find-replace-expanded && !root.is-deleted) ? 84px : 44px;
+                            border-radius: Theme.radius-lg;
+                            background: Theme.bg-popover;
+                            border-width: 1px;
+                            border-color: Theme.border-popover;
+                            drop-shadow-blur: 22px;
+                            drop-shadow-offset-y: 6px;
+                            drop-shadow-color: Theme.shadow-popover;
+                            transform-scale: root.find-bar-open ? 1.0 : 0.96;
+
+                            animate opacity { duration: 180ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+                            animate y { duration: 190ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+                            animate height { duration: 180ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+                            animate transform-scale { duration: 180ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+                            animate background { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+
+                            // Absorb clicks inside the Find bar so canvas-touch isn't triggered
+                            TouchArea { enabled: root.find-bar-open; }
+
+                            VerticalLayout {
+                                padding-left: 10px;
+                                padding-right: 8px;
+                                padding-top: 6px;
+                                padding-bottom: 6px;
+                                spacing: 6px;
+
+                                // Row 1: Find input + Match counter + Prev/Next + Replace toggle + Close
+                                HorizontalLayout {
+                                    height: 30px;
+                                    spacing: 4px;
+                                    alignment: stretch;
+
+                                    if !root.is-deleted: VerticalLayout {
+                                        alignment: center;
+                                        IconButton {
+                                            btn-size: 24px;
+                                            corner-radius: 7px;
+                                            active: root.find-replace-expanded;
+                                            clicked => { root.find-replace-expanded = !root.find-replace-expanded; }
+
+                                            if root.find-replace-expanded: ChevronUpIcon {
+                                                size: 13px;
+                                                icon-color: Theme.accent;
+                                            }
+                                            if !root.find-replace-expanded: ChevronDownIcon {
+                                                size: 13px;
+                                                icon-color: Theme.text-secondary;
+                                            }
+                                        }
+                                    }
+
+                                    Rectangle {
+                                        horizontal-stretch: 1;
+                                        height: 30px;
+                                        border-radius: 9px;
+                                        background: Theme.bg-input;
+                                        border-width: find-input.has-focus ? 1.5px : 1px;
+                                        border-color: find-input.has-focus ? Theme.accent : Theme.border-capsule;
+
+                                        animate border-color { duration: 160ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+
+                                        HorizontalLayout {
+                                            padding-left: 8px;
+                                            padding-right: 8px;
+                                            spacing: 6px;
+                                            alignment: stretch;
+
+                                            VerticalLayout {
+                                                alignment: center;
+                                                SearchIcon {
+                                                    size: 13px;
+                                                    icon-color: find-input.has-focus ? Theme.accent : Theme.text-tertiary;
+                                                }
+                                            }
+
+                                            Rectangle {
+                                                horizontal-stretch: 1;
+                                                clip: true;
+
+                                                if root.find-query == "": Text {
+                                                    text: "Find in note…";
+                                                    color: Theme.text-tertiary;
+                                                    font-size: 12.5px;
+                                                    vertical-alignment: center;
+                                                    width: parent.width;
+                                                    height: parent.height;
+                                                }
+
+                                                find-input := TextInput {
+                                                    text <=> root.find-query;
+                                                    color: Theme.text-primary;
+                                                    selection-background-color: Theme.selection-bg;
+                                                    selection-foreground-color: Theme.text-primary;
+                                                    font-size: 12.5px;
+                                                    single-line: true;
+                                                    vertical-alignment: center;
+                                                    width: parent.width;
+                                                    height: parent.height;
+                                                    edited => { root.find-query-changed(self.text); }
+                                                    accepted => {
+                                                        if root.shift-held {
+                                                            root.find-prev();
+                                                        } else {
+                                                            root.find-next();
+                                                        }
+                                                    }
+                                                }
+                                            }
+
+                                            if root.find-match-label != "": Text {
+                                                text: root.find-match-label;
+                                                color: Theme.text-tertiary;
+                                                font-size: 11px;
+                                                font-weight: 600;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+                                    }
+
+                                    VerticalLayout {
+                                        alignment: center;
+                                        IconButton {
+                                            btn-size: 24px;
+                                            corner-radius: 7px;
+                                            clicked => { root.find-prev(); }
+                                            ChevronUpIcon { size: 13px; icon-color: Theme.text-secondary; }
+                                        }
+                                    }
+
+                                    VerticalLayout {
+                                        alignment: center;
+                                        IconButton {
+                                            btn-size: 24px;
+                                            corner-radius: 7px;
+                                            clicked => { root.find-next(); }
+                                            ChevronDownIcon { size: 13px; icon-color: Theme.text-secondary; }
+                                        }
+                                    }
+
+                                    VerticalLayout {
+                                        alignment: center;
+                                        IconButton {
+                                            btn-size: 24px;
+                                            corner-radius: 7px;
+                                            clicked => { root.close-find-bar(); }
+                                            CloseIcon { size: 12px; icon-color: Theme.text-secondary; }
+                                        }
+                                    }
+                                }
+
+                                // Row 2: Expandable Replace bar
+                                if root.find-replace-expanded && !root.is-deleted: HorizontalLayout {
+                                    height: 30px;
+                                    spacing: 5px;
+                                    padding-left: 28px;
+                                    alignment: stretch;
+
+                                    Rectangle {
+                                        horizontal-stretch: 1;
+                                        height: 30px;
+                                        border-radius: 9px;
+                                        background: Theme.bg-input;
+                                        border-width: replace-input.has-focus ? 1.5px : 1px;
+                                        border-color: replace-input.has-focus ? Theme.accent : Theme.border-capsule;
+
+                                        animate border-color { duration: 160ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+
+                                        HorizontalLayout {
+                                            padding-left: 9px;
+                                            padding-right: 8px;
+
+                                            Rectangle {
+                                                horizontal-stretch: 1;
+                                                clip: true;
+
+                                                if root.replace-query == "": Text {
+                                                    text: "Replace with…";
+                                                    color: Theme.text-tertiary;
+                                                    font-size: 12.5px;
+                                                    vertical-alignment: center;
+                                                    width: parent.width;
+                                                    height: parent.height;
+                                                }
+
+                                                replace-input := TextInput {
+                                                    text <=> root.replace-query;
+                                                    color: Theme.text-primary;
+                                                    selection-background-color: Theme.selection-bg;
+                                                    selection-foreground-color: Theme.text-primary;
+                                                    font-size: 12.5px;
+                                                    single-line: true;
+                                                    vertical-alignment: center;
+                                                    width: parent.width;
+                                                    height: parent.height;
+                                                    accepted => { root.replace-current(root.replace-query); }
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    Rectangle {
+                                        height: 28px;
+                                        border-radius: 8px;
+                                        background: rep-ta.pressed ? Theme.bg-capsule-active
+                                                  : rep-ta.has-hover ? Theme.bg-hover
+                                                  : Theme.bg-input;
+                                        border-width: 1px;
+                                        border-color: Theme.border-capsule;
+
+                                        rep-ta := TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => { root.replace-current(root.replace-query); }
+                                        }
+                                        HorizontalLayout {
+                                            padding-left: 9px;
+                                            padding-right: 9px;
+                                            alignment: center;
+                                            Text {
+                                                text: "Replace";
+                                                color: Theme.text-primary;
+                                                font-size: 11.5px;
+                                                font-weight: 600;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+                                    }
+
+                                    Rectangle {
+                                        height: 28px;
+                                        border-radius: 8px;
+                                        background: repall-ta.pressed ? Theme.accent-hover
+                                                  : repall-ta.has-hover ? Theme.accent-hover
+                                                  : Theme.accent;
+
+                                        repall-ta := TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => { root.replace-all(root.replace-query); }
+                                        }
+                                        HorizontalLayout {
+                                            padding-left: 9px;
+                                            padding-right: 9px;
+                                            alignment: center;
+                                            Text {
+                                                text: "All";
+                                                color: Theme.accent-text;
+                                                font-size: 11.5px;
+                                                font-weight: 600;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Airy borderless status footer
+                    Rectangle {
+                        height: 30px;
+                        background: transparent;
+
+                        HorizontalLayout {
+                            padding-left: 20px;
+                            padding-right: 16px;
+                            alignment: space-between;
+
+                            Text {
+                                text: "Ctrl+N New  ·  Ctrl+F Find  ·  Ctrl+Shift+F Search  ·  Ctrl+\\ Sidebar";
+                                color: Theme.text-tertiary;
+                                font-size: 11px;
+                                vertical-alignment: center;
+
+                                animate color { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+                            }
+
+                            VerticalLayout {
+                                alignment: center;
+                                Rectangle {
+                                    height: 22px;
+                                    border-radius: 11px;
+                                    background: wc-pill-ta.has-hover ? Theme.bg-hover : transparent;
+
+                                    animate background { duration: 160ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+
+                                    wc-pill-ta := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => { root.toggle-word-count(); }
+                                    }
+
+                                    HorizontalLayout {
+                                        padding-left: 8px;
+                                        padding-right: 8px;
+                                        alignment: center;
+                                        Text {
+                                            text: root.show-word-count
+                                                ? (root.word-count + (root.word-count == 1 ? " word" : " words")
+                                                   + "  ·  "
+                                                   + root.char-count + (root.char-count == 1 ? " char" : " chars"))
+                                                : "Show count";
+                                            color: root.show-word-count ? Theme.text-secondary : Theme.text-tertiary;
+                                            font-size: 11px;
+                                            font-weight: 500;
+                                            vertical-alignment: center;
+
+                                            animate color { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }

@@ -1,6 +1,7 @@
 import { ScrollView } from "std-widgets.slint";
 import { Theme, FolderRow } from "theme.slint";
 import {
+    SidebarIcon,
     AllNotesIcon,
     PinIcon,
     TrashIcon,
@@ -81,6 +82,7 @@ export component Sidebar inherits Rectangle {
     in property <int> deleted-count: 0;
     in property <[FolderRow]> folders: [];
 
+    callback toggle-sidebar();
     callback select-all();
     callback select-pinned();
     callback select-deleted();
@@ -108,11 +110,60 @@ export component Sidebar inherits Rectangle {
 
         VerticalLayout {
             horizontal-stretch: 1;
-            padding-top: 10px;
+            padding-top: 8px;
             padding-bottom: 10px;
             padding-left: 10px;
             padding-right: 10px;
             spacing: 4px;
+
+            // Airy seamless brand & sidebar-collapse header
+            HorizontalLayout {
+                height: 44px;
+                padding-left: 6px;
+                padding-right: 2px;
+                spacing: 8px;
+                alignment: space-between;
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: start;
+
+                    VerticalLayout {
+                        alignment: center;
+                        Image {
+                            width: 20px;
+                            height: 20px;
+                            source: @image-url("../assets/folio-32.png");
+                            image-fit: contain;
+                        }
+                    }
+
+                    Text {
+                        text: "Folio";
+                        color: Theme.text-primary;
+                        font-size: 15px;
+                        font-weight: 700;
+                        letter-spacing: -0.2px;
+                        vertical-alignment: center;
+
+                        animate color { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+                    }
+                }
+
+                VerticalLayout {
+                    alignment: center;
+                    IconButton {
+                        btn-size: 28px;
+                        corner-radius: Theme.radius-sm;
+                        clicked => { root.toggle-sidebar(); }
+
+                        SidebarIcon {
+                            size: 16px;
+                            icon-color: Theme.text-secondary;
+                        }
+                    }
+                }
+            }
 
             // Built-in Apple-Notes-style collections
             NavItem {
@@ -152,7 +203,7 @@ export component Sidebar inherits Rectangle {
                 }
             }
 
-            // Section divider + Folders header
+            // Section spacing + Folders header
             Rectangle { height: 10px; }
 
             HorizontalLayout {
@@ -304,10 +355,10 @@ export component Sidebar inherits Rectangle {
                 }
             }
 
-            // Bottom subtle footer
+            // Bottom subtle status strip
             Rectangle {
                 height: 1px;
-                background: Theme.border-subtle;
+                background: Theme.pane-divider;
 
                 animate background { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
             }
@@ -329,10 +380,10 @@ export component Sidebar inherits Rectangle {
             }
         }
 
-        // Right hairline divider
+        // Ultra-soft pane divider
         Rectangle {
             width: 1px;
-            background: Theme.border;
+            background: Theme.pane-divider;
 
             animate background { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
         }

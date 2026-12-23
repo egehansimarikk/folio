@@ -3,6 +3,7 @@
 pub mod controller;
 pub mod layout;
 pub mod renderer;
+pub mod table;
 pub mod theme;
 
 pub use controller::{

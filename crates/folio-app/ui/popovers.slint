@@ -1,0 +1,1137 @@
+import { Theme, FormattingState } from "theme.slint";
+import {
+    CheckIcon,
+    ChecklistIcon,
+    ListBulletIcon,
+    ListDashedIcon,
+    ListOrderedIcon,
+    IndentIncreaseIcon,
+    IndentDecreaseIcon,
+    CodeIcon,
+    QuoteIcon,
+    DividerIcon,
+    LinkIcon,
+    ExternalLinkIcon,
+    TableIcon,
+    TrashIcon,
+    CloseIcon,
+    IconSlot,
+} from "icons.slint";
+
+component PopoverRow inherits Rectangle {
+    in property <string> label;
+    in property <string> shortcut: "";
+    in property <bool> active: false;
+    in property <bool> danger: false;
+    in property <bool> disabled: false;
+    callback clicked();
+
+    height: 34px;
+    border-radius: Theme.radius-sm;
+    opacity: disabled ? 0.42 : 1.0;
+    background: disabled ? transparent
+              : ta.pressed ? (danger ? Theme.danger-bg : Theme.bg-capsule-active)
+              : active ? Theme.bg-capsule-active
+              : ta.has-hover ? (danger ? Theme.danger-bg : Theme.bg-hover)
+              : transparent;
+    transform-scale: (ta.pressed && !disabled) ? 0.975 : 1.0;
+
+    animate background { duration: 150ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+    animate transform-scale { duration: 110ms; easing: ease-out; }
+
+    ta := TouchArea {
+        enabled: !root.disabled;
+        mouse-cursor: root.disabled ? default : pointer;
+        clicked => { root.clicked(); }
+    }
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 9px;
+        alignment: stretch;
+
+        VerticalLayout {
+            alignment: center;
+            IconSlot {
+                slot-width: 16px;
+                slot-height: 16px;
+                @children
+            }
+        }
+
+        Text {
+            text: root.label;
+            color: root.danger ? Theme.danger
+                 : root.active ? Theme.accent
+                 : Theme.text-primary;
+            font-size: 13px;
+            font-weight: root.active ? 600 : 500;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            overflow: elide;
+
+            animate color { duration: 180ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+        }
+
+        if root.shortcut != "": Text {
+            text: root.shortcut;
+            color: Theme.text-tertiary;
+            font-size: 11px;
+            font-weight: 500;
+            vertical-alignment: center;
+        }
+
+        if root.active && root.shortcut == "": VerticalLayout {
+            alignment: center;
+            IconSlot {
+                slot-width: 14px;
+                slot-height: 14px;
+                CheckIcon {
+                    size: 13px;
+                    icon-color: Theme.accent;
+                }
+            }
+        }
+    }
+}
+
+component StyleTile inherits Rectangle {
+    in property <string> label;
+    in property <length> preview-size: 13px;
+    in property <int> preview-weight: 500;
+    in property <bool> active: false;
+    callback clicked();
+
+    height: 34px;
+    border-radius: Theme.radius-sm;
+    background: ta.pressed ? Theme.bg-capsule-active
+              : active ? Theme.bg-capsule-active
+              : ta.has-hover ? Theme.bg-hover
+              : transparent;
+    border-width: active ? 1px : 0px;
+    border-color: Theme.accent;
+    transform-scale: ta.pressed ? 0.96 : 1.0;
+
+    animate background { duration: 160ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+    animate transform-scale { duration: 110ms; easing: ease-out; }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        alignment: space-between;
+
+        Text {
+            text: root.label;
+            color: root.active ? Theme.accent : Theme.text-primary;
+            font-size: root.preview-size;
+            font-weight: root.preview-weight;
+            vertical-alignment: center;
+
+            animate color { duration: 180ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+        }
+
+        if root.active: VerticalLayout {
+            alignment: center;
+            CheckIcon {
+                size: 13px;
+                icon-color: Theme.accent;
+            }
+        }
+    }
+}
+
+component MarkPill inherits Rectangle {
+    in property <string> label: "";
+    in property <bool> active: false;
+    in property <bool> bold-text: false;
+    in property <bool> italic-text: false;
+    in property <bool> show-underline: false;
+    in property <bool> show-strike: false;
+    callback clicked();
+
+    horizontal-stretch: 1;
+    height: 32px;
+    border-radius: Theme.radius-sm;
+    background: ta.pressed ? Theme.bg-capsule-active
+              : active ? Theme.accent
+              : ta.has-hover ? Theme.bg-hover
+              : Theme.bg-input;
+    transform-scale: ta.pressed ? 0.93 : 1.0;
+
+    animate background { duration: 160ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+    animate transform-scale { duration: 110ms; easing: ease-out; }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+
+    if root.label != "": Text {
+        text: root.label;
+        color: root.active ? Theme.accent-text : Theme.text-primary;
+        font-size: 13.5px;
+        font-weight: root.bold-text ? 800 : 600;
+        font-italic: root.italic-text;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        width: parent.width;
+        height: parent.height;
+    }
+
+    if root.show-underline: Rectangle {
+        x: (parent.width - 10px) / 2;
+        y: parent.height - 8px;
+        width: 10px;
+        height: 1.5px;
+        background: root.active ? Theme.accent-text : Theme.text-primary;
+    }
+
+    if root.show-strike: Rectangle {
+        x: (parent.width - 12px) / 2;
+        y: parent.height / 2;
+        width: 12px;
+        height: 1.5px;
+        background: root.active ? Theme.accent-text : Theme.text-primary;
+    }
+
+    HorizontalLayout {
+        alignment: center;
+        VerticalLayout {
+            alignment: center;
+            @children
+        }
+    }
+}
+
+component HighlightSwatch inherits Rectangle {
+    in property <color> swatch-color;
+    in property <bool> active: false;
+    callback clicked();
+
+    width: 24px;
+    height: 24px;
+    border-radius: 12px;
+    background: transparent;
+    border-width: active ? 2px : 0px;
+    border-color: Theme.accent;
+    transform-scale: ta.pressed ? 0.88 : (ta.has-hover ? 1.12 : 1.0);
+
+    animate transform-scale { duration: 140ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+
+    Rectangle {
+        x: 3px;
+        y: 3px;
+        width: 18px;
+        height: 18px;
+        border-radius: 9px;
+        background: root.swatch-color;
+        border-width: 1px;
+        border-color: Theme.border-capsule;
+    }
+}
+
+/// `Aa` Text Styles, Inline Marks, Highlight Picker, and Link trigger popover.
+export component FormatPopover inherits Rectangle {
+    in property <bool> open: false;
+    in property <length> anchor-x: 400px;
+    in property <length> anchor-y: 56px;
+    in property <FormattingState> fmt;
+
+    callback set-block-style(string);   // "title" | "heading" | "subheading" | "body" | "monospaced"
+    callback toggle-mark(string);       // "bold" | "italic" | "underline" | "strikethrough" | "code"
+    callback set-highlight(string);     // "" | "yellow" | "green" | "blue" | "pink" | "purple" | "orange"
+    callback open-link-popover();
+    callback dismissed();
+
+    visible: self.opacity > 0.01;
+    opacity: root.open ? 1.0 : 0.0;
+    background: transparent;
+
+    animate opacity { duration: 180ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+
+    TouchArea {
+        enabled: root.open;
+        clicked => { root.dismissed(); }
+    }
+
+    Rectangle {
+        x: clamp(root.anchor-x, 12px, max(12px, root.width - self.width - 12px));
+        y: root.open ? root.anchor-y : root.anchor-y - 6px;
+        width: 268px;
+        height: 296px;
+        border-radius: Theme.radius-lg;
+        background: Theme.bg-popover;
+        border-width: 1px;
+        border-color: Theme.border-popover;
+        drop-shadow-blur: 24px;
+        drop-shadow-offset-y: 8px;
+        drop-shadow-color: Theme.shadow-popover;
+        transform-scale: root.open ? 1.0 : 0.94;
+
+        animate y { duration: 190ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+        animate transform-scale { duration: 190ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+        animate background { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+        animate border-color { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+
+        TouchArea { enabled: root.open; }
+
+        VerticalLayout {
+            padding: 10px;
+            spacing: 8px;
+
+            // Block Styles
+            VerticalLayout {
+                spacing: 2px;
+
+                StyleTile {
+                    label: "Title";
+                    preview-size: 18px;
+                    preview-weight: 700;
+                    active: root.fmt.block-style == "title";
+                    clicked => { root.set-block-style("title"); }
+                }
+                StyleTile {
+                    label: "Heading";
+                    preview-size: 15.5px;
+                    preview-weight: 700;
+                    active: root.fmt.block-style == "heading";
+                    clicked => { root.set-block-style("heading"); }
+                }
+                StyleTile {
+                    label: "Subheading";
+                    preview-size: 14px;
+                    preview-weight: 600;
+                    active: root.fmt.block-style == "subheading";
+                    clicked => { root.set-block-style("subheading"); }
+                }
+                StyleTile {
+                    label: "Body";
+                    preview-size: 13px;
+                    preview-weight: 400;
+                    active: root.fmt.block-style == "body";
+                    clicked => { root.set-block-style("body"); }
+                }
+                StyleTile {
+                    label: "Monospaced";
+                    preview-size: 12.5px;
+                    preview-weight: 500;
+                    active: root.fmt.block-style == "monospaced";
+                    clicked => { root.set-block-style("monospaced"); }
+                }
+            }
+
+            Rectangle {
+                height: 1px;
+                background: Theme.pane-divider;
+            }
+
+            // Inline Marks Row (B, I, U, S, </>, Link)
+            HorizontalLayout {
+                spacing: 5px;
+
+                MarkPill {
+                    label: "B";
+                    bold-text: true;
+                    active: root.fmt.bold;
+                    clicked => { root.toggle-mark("bold"); }
+                }
+                MarkPill {
+                    label: "I";
+                    italic-text: true;
+                    active: root.fmt.italic;
+                    clicked => { root.toggle-mark("italic"); }
+                }
+                MarkPill {
+                    label: "U";
+                    show-underline: true;
+                    active: root.fmt.underline;
+                    clicked => { root.toggle-mark("underline"); }
+                }
+                MarkPill {
+                    label: "S";
+                    show-strike: true;
+                    active: root.fmt.strikethrough;
+                    clicked => { root.toggle-mark("strikethrough"); }
+                }
+                MarkPill {
+                    active: root.fmt.code;
+                    clicked => { root.toggle-mark("code"); }
+                    CodeIcon {
+                        size: 14px;
+                        icon-color: root.fmt.code ? Theme.accent-text : Theme.text-primary;
+                    }
+                }
+                MarkPill {
+                    active: root.fmt.has-link;
+                    clicked => { root.open-link-popover(); }
+                    LinkIcon {
+                        size: 14px;
+                        icon-color: root.fmt.has-link ? Theme.accent-text : Theme.text-primary;
+                    }
+                }
+            }
+
+            Rectangle {
+                height: 1px;
+                background: Theme.pane-divider;
+            }
+
+            // Highlight Color Swatch Picker
+            HorizontalLayout {
+                spacing: 6px;
+                alignment: space-between;
+                padding-left: 2px;
+                padding-right: 2px;
+
+                HighlightSwatch {
+                    swatch-color: Theme.hl-yellow;
+                    active: root.fmt.highlight == "yellow";
+                    clicked => { root.set-highlight(root.fmt.highlight == "yellow" ? "" : "yellow"); }
+                }
+                HighlightSwatch {
+                    swatch-color: Theme.hl-green;
+                    active: root.fmt.highlight == "green";
+                    clicked => { root.set-highlight(root.fmt.highlight == "green" ? "" : "green"); }
+                }
+                HighlightSwatch {
+                    swatch-color: Theme.hl-blue;
+                    active: root.fmt.highlight == "blue";
+                    clicked => { root.set-highlight(root.fmt.highlight == "blue" ? "" : "blue"); }
+                }
+                HighlightSwatch {
+                    swatch-color: Theme.hl-pink;
+                    active: root.fmt.highlight == "pink";
+                    clicked => { root.set-highlight(root.fmt.highlight == "pink" ? "" : "pink"); }
+                }
+                HighlightSwatch {
+                    swatch-color: Theme.hl-purple;
+                    active: root.fmt.highlight == "purple";
+                    clicked => { root.set-highlight(root.fmt.highlight == "purple" ? "" : "purple"); }
+                }
+                HighlightSwatch {
+                    swatch-color: Theme.hl-orange;
+                    active: root.fmt.highlight == "orange";
+                    clicked => { root.set-highlight(root.fmt.highlight == "orange" ? "" : "orange"); }
+                }
+
+                // Clear highlight swatch
+                Rectangle {
+                    width: 24px;
+                    height: 24px;
+                    border-radius: 12px;
+                    background: clr-hl-ta.has-hover ? Theme.bg-hover : Theme.bg-input;
+                    border-width: 1px;
+                    border-color: Theme.border;
+                    transform-scale: clr-hl-ta.pressed ? 0.90 : 1.0;
+
+                    animate transform-scale { duration: 120ms; easing: ease-out; }
+
+                    clr-hl-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.set-highlight(""); }
+                    }
+
+                    HorizontalLayout {
+                        alignment: center;
+                        VerticalLayout {
+                            alignment: center;
+                            CloseIcon {
+                                size: 11px;
+                                icon-color: Theme.text-secondary;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Lists & Interactive Checklists popover (including Indent/Outdent & Auto-Sort toggle).
+export component ListPopover inherits Rectangle {
+    in property <bool> open: false;
+    in property <length> anchor-x: 440px;
+    in property <length> anchor-y: 56px;
+    in property <FormattingState> fmt;
+    in property <bool> auto-sort-checked: false;
+
+    callback toggle-list(string);    // "checklist" | "bulleted" | "dashed" | "numbered"
+    callback indent-list(int);       // +1 or -1
+    callback toggle-auto-sort-checked();
+    callback dismissed();
+
+    visible: self.opacity > 0.01;
+    opacity: root.open ? 1.0 : 0.0;
+    background: transparent;
+
+    animate opacity { duration: 180ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+
+    TouchArea {
+        enabled: root.open;
+        clicked => { root.dismissed(); }
+    }
+
+    Rectangle {
+        x: clamp(root.anchor-x, 12px, max(12px, root.width - self.width - 12px));
+        y: root.open ? root.anchor-y : root.anchor-y - 6px;
+        width: 242px;
+        height: 260px;
+        border-radius: Theme.radius-lg;
+        background: Theme.bg-popover;
+        border-width: 1px;
+        border-color: Theme.border-popover;
+        drop-shadow-blur: 24px;
+        drop-shadow-offset-y: 8px;
+        drop-shadow-color: Theme.shadow-popover;
+        transform-scale: root.open ? 1.0 : 0.94;
+
+        animate y { duration: 190ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+        animate transform-scale { duration: 190ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+        animate background { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+
+        TouchArea { enabled: root.open; }
+
+        VerticalLayout {
+            padding: 8px;
+            spacing: 4px;
+
+            PopoverRow {
+                label: "Checklist";
+                shortcut: "Ctrl+⇧+L";
+                active: root.fmt.list-type == "checklist";
+                clicked => { root.toggle-list("checklist"); }
+                ChecklistIcon {
+                    size: 15px;
+                    icon-color: root.fmt.list-type == "checklist" ? Theme.accent : Theme.text-secondary;
+                }
+            }
+            PopoverRow {
+                label: "Bulleted List";
+                active: root.fmt.list-type == "bulleted";
+                clicked => { root.toggle-list("bulleted"); }
+                ListBulletIcon {
+                    size: 15px;
+                    icon-color: root.fmt.list-type == "bulleted" ? Theme.accent : Theme.text-secondary;
+                }
+            }
+            PopoverRow {
+                label: "Dashed List";
+                active: root.fmt.list-type == "dashed";
+                clicked => { root.toggle-list("dashed"); }
+                ListDashedIcon {
+                    size: 15px;
+                    icon-color: root.fmt.list-type == "dashed" ? Theme.accent : Theme.text-secondary;
+                }
+            }
+            PopoverRow {
+                label: "Numbered List";
+                active: root.fmt.list-type == "numbered";
+                clicked => { root.toggle-list("numbered"); }
+                ListOrderedIcon {
+                    size: 15px;
+                    icon-color: root.fmt.list-type == "numbered" ? Theme.accent : Theme.text-secondary;
+                }
+            }
+
+            Rectangle { height: 1px; background: Theme.pane-divider; }
+
+            // Indent / Outdent pair
+            HorizontalLayout {
+                spacing: 6px;
+                padding-top: 2px;
+                padding-bottom: 2px;
+
+                Rectangle {
+                    horizontal-stretch: 1;
+                    height: 30px;
+                    border-radius: Theme.radius-sm;
+                    background: out-ta.pressed ? Theme.bg-capsule-active
+                              : out-ta.has-hover ? Theme.bg-hover
+                              : Theme.bg-input;
+
+                    out-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.indent-list(-1); }
+                    }
+                    HorizontalLayout {
+                        alignment: center;
+                        spacing: 6px;
+                        VerticalLayout {
+                            alignment: center;
+                            IndentDecreaseIcon { size: 14px; icon-color: Theme.text-secondary; }
+                        }
+                        Text {
+                            text: "Outdent";
+                            color: Theme.text-primary;
+                            font-size: 12px;
+                            font-weight: 500;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+
+                Rectangle {
+                    horizontal-stretch: 1;
+                    height: 30px;
+                    border-radius: Theme.radius-sm;
+                    background: in-ta.pressed ? Theme.bg-capsule-active
+                              : in-ta.has-hover ? Theme.bg-hover
+                              : Theme.bg-input;
+
+                    in-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.indent-list(1); }
+                    }
+                    HorizontalLayout {
+                        alignment: center;
+                        spacing: 6px;
+                        VerticalLayout {
+                            alignment: center;
+                            IndentIncreaseIcon { size: 14px; icon-color: Theme.text-secondary; }
+                        }
+                        Text {
+                            text: "Indent";
+                            color: Theme.text-primary;
+                            font-size: 12px;
+                            font-weight: 500;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+            }
+
+            Rectangle { height: 1px; background: Theme.pane-divider; }
+
+            // Auto-sort checked items toggle row
+            Rectangle {
+                height: 34px;
+                border-radius: Theme.radius-sm;
+                background: sort-cb-ta.has-hover ? Theme.bg-hover : transparent;
+
+                sort-cb-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.toggle-auto-sort-checked(); }
+                }
+
+                HorizontalLayout {
+                    padding-left: 10px;
+                    padding-right: 10px;
+                    spacing: 8px;
+                    alignment: space-between;
+
+                    Text {
+                        text: "Auto-sort checked";
+                        color: Theme.text-primary;
+                        font-size: 12.5px;
+                        font-weight: 500;
+                        vertical-alignment: center;
+                    }
+
+                    // Native-style pill switch
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 34px;
+                            height: 20px;
+                            border-radius: 10px;
+                            background: root.auto-sort-checked ? Theme.accent : Theme.bg-input;
+                            border-width: 1px;
+                            border-color: root.auto-sort-checked ? Theme.accent : Theme.border;
+
+                            animate background { duration: 180ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+
+                            Rectangle {
+                                x: root.auto-sort-checked ? 15px : 2px;
+                                y: 2px;
+                                width: 14px;
+                                height: 14px;
+                                border-radius: 7px;
+                                background: #ffffff;
+                                drop-shadow-blur: 3px;
+                                drop-shadow-offset-y: 1px;
+                                drop-shadow-color: #00000030;
+
+                                animate x { duration: 180ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Structured Blocks popover: Code Block, Blockquote, Divider.
+export component BlocksPopover inherits Rectangle {
+    in property <bool> open: false;
+    in property <length> anchor-x: 500px;
+    in property <length> anchor-y: 56px;
+    in property <FormattingState> fmt;
+
+    callback toggle-code-block();
+    callback toggle-blockquote();
+    callback insert-divider();
+    callback dismissed();
+
+    visible: self.opacity > 0.01;
+    opacity: root.open ? 1.0 : 0.0;
+    background: transparent;
+
+    animate opacity { duration: 180ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+
+    TouchArea {
+        enabled: root.open;
+        clicked => { root.dismissed(); }
+    }
+
+    Rectangle {
+        x: clamp(root.anchor-x, 12px, max(12px, root.width - self.width - 12px));
+        y: root.open ? root.anchor-y : root.anchor-y - 6px;
+        width: 210px;
+        height: 124px;
+        border-radius: Theme.radius-lg;
+        background: Theme.bg-popover;
+        border-width: 1px;
+        border-color: Theme.border-popover;
+        drop-shadow-blur: 24px;
+        drop-shadow-offset-y: 8px;
+        drop-shadow-color: Theme.shadow-popover;
+        transform-scale: root.open ? 1.0 : 0.94;
+
+        animate y { duration: 190ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+        animate transform-scale { duration: 190ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+        animate background { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+
+        TouchArea { enabled: root.open; }
+
+        VerticalLayout {
+            padding: 8px;
+            spacing: 3px;
+
+            PopoverRow {
+                label: "Code Block";
+                active: root.fmt.is-code-block;
+                clicked => { root.toggle-code-block(); }
+                CodeIcon {
+                    size: 15px;
+                    icon-color: root.fmt.is-code-block ? Theme.accent : Theme.text-secondary;
+                }
+            }
+            PopoverRow {
+                label: "Blockquote";
+                active: root.fmt.is-blockquote;
+                clicked => { root.toggle-blockquote(); }
+                QuoteIcon {
+                    size: 15px;
+                    icon-color: root.fmt.is-blockquote ? Theme.accent : Theme.text-secondary;
+                }
+            }
+            PopoverRow {
+                label: "Divider";
+                clicked => { root.insert-divider(); }
+                DividerIcon {
+                    size: 15px;
+                    icon-color: Theme.text-secondary;
+                }
+            }
+        }
+    }
+}
+
+/// Table Row / Column add & remove popover (opened from Table button when caret is inside a table).
+export component TablePopover inherits Rectangle {
+    in property <bool> open: false;
+    in property <length> anchor-x: 470px;
+    in property <length> anchor-y: 56px;
+    in property <int> table-rows: 2;
+    in property <int> table-cols: 2;
+
+    callback add-row-above();
+    callback add-row-below();
+    callback remove-row();
+    callback add-col-left();
+    callback add-col-right();
+    callback remove-col();
+    callback delete-table();
+    callback dismissed();
+
+    visible: self.opacity > 0.01;
+    opacity: root.open ? 1.0 : 0.0;
+    background: transparent;
+
+    animate opacity { duration: 180ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+
+    TouchArea {
+        enabled: root.open;
+        clicked => { root.dismissed(); }
+    }
+
+    Rectangle {
+        x: clamp(root.anchor-x, 12px, max(12px, root.width - self.width - 12px));
+        y: root.open ? root.anchor-y : root.anchor-y - 6px;
+        width: 224px;
+        height: 312px;
+        border-radius: Theme.radius-lg;
+        background: Theme.bg-popover;
+        border-width: 1px;
+        border-color: Theme.border-popover;
+        drop-shadow-blur: 24px;
+        drop-shadow-offset-y: 8px;
+        drop-shadow-color: Theme.shadow-popover;
+        transform-scale: root.open ? 1.0 : 0.94;
+
+        animate y { duration: 190ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+        animate transform-scale { duration: 190ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+        animate background { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+
+        TouchArea { enabled: root.open; }
+
+        VerticalLayout {
+            padding: 8px;
+            spacing: 3px;
+
+            HorizontalLayout {
+                height: 24px;
+                padding-left: 10px;
+                padding-right: 10px;
+                alignment: space-between;
+
+                Text {
+                    text: "TABLE";
+                    color: Theme.text-tertiary;
+                    font-size: 10.5px;
+                    font-weight: 700;
+                    letter-spacing: 0.7px;
+                    vertical-alignment: center;
+                }
+                Text {
+                    text: root.table-rows + " × " + root.table-cols;
+                    color: Theme.accent;
+                    font-size: 11px;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                }
+            }
+
+            PopoverRow {
+                label: "Add Row Above";
+                clicked => { root.add-row-above(); }
+                TableIcon { size: 14px; icon-color: Theme.text-secondary; }
+            }
+            PopoverRow {
+                label: "Add Row Below";
+                clicked => { root.add-row-below(); }
+                TableIcon { size: 14px; icon-color: Theme.text-secondary; }
+            }
+            PopoverRow {
+                label: "Add Column Left";
+                clicked => { root.add-col-left(); }
+                TableIcon { size: 14px; icon-color: Theme.text-secondary; }
+            }
+            PopoverRow {
+                label: "Add Column Right";
+                clicked => { root.add-col-right(); }
+                TableIcon { size: 14px; icon-color: Theme.text-secondary; }
+            }
+
+            Rectangle { height: 1px; background: Theme.pane-divider; }
+
+            PopoverRow {
+                label: "Remove Row";
+                disabled: root.table-rows <= 1;
+                clicked => { root.remove-row(); }
+                TrashIcon { size: 14px; icon-color: Theme.text-secondary; }
+            }
+            PopoverRow {
+                label: "Remove Column";
+                disabled: root.table-cols <= 1;
+                clicked => { root.remove-col(); }
+                TrashIcon { size: 14px; icon-color: Theme.text-secondary; }
+            }
+            PopoverRow {
+                label: "Delete Table";
+                danger: true;
+                clicked => { root.delete-table(); }
+                TrashIcon { size: 14px; icon-color: Theme.danger; }
+            }
+        }
+    }
+}
+
+/// Clickable Link insert/edit popover (opened via `Aa` -> Link, Link pill, or `Ctrl+K`).
+export component LinkPopover inherits Rectangle {
+    in property <bool> open: false;
+    in-out property <string> url-value: "";
+    in-out property <string> label-value: "";
+    in property <bool> editing-existing: false;
+
+    callback apply-link(string, string);
+    callback remove-link();
+    callback open-link(string);
+    callback cancelled();
+
+    public function focus-url() {
+        url-input.focus();
+    }
+
+    visible: self.opacity > 0.01;
+    opacity: root.open ? 1.0 : 0.0;
+    background: Theme.bg-scrim;
+
+    animate opacity { duration: 190ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+
+    TouchArea {
+        enabled: root.open;
+        clicked => { root.cancelled(); }
+    }
+
+    Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2 + (root.open ? 0px : 10px);
+        width: 396px;
+        height: 222px;
+        border-radius: Theme.radius-lg;
+        background: Theme.bg-popover;
+        border-width: 1px;
+        border-color: Theme.border-popover;
+        drop-shadow-blur: 28px;
+        drop-shadow-offset-y: 10px;
+        drop-shadow-color: Theme.shadow-popover;
+        transform-scale: root.open ? 1.0 : 0.94;
+
+        animate y { duration: 200ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+        animate transform-scale { duration: 200ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+
+        TouchArea { enabled: root.open; }
+
+        VerticalLayout {
+            padding: 20px;
+            spacing: 12px;
+
+            HorizontalLayout {
+                alignment: space-between;
+
+                Text {
+                    text: root.editing-existing ? "Edit Link" : "Add Link";
+                    color: Theme.text-primary;
+                    font-size: 16px;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                }
+
+                if root.editing-existing && root.url-value != "": Rectangle {
+                    height: 26px;
+                    border-radius: 13px;
+                    background: open-l-ta.has-hover ? Theme.bg-capsule-active : Theme.bg-input;
+
+                    open-l-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.open-link(root.url-value); }
+                    }
+
+                    HorizontalLayout {
+                        padding-left: 10px;
+                        padding-right: 10px;
+                        spacing: 5px;
+                        alignment: center;
+
+                        VerticalLayout {
+                            alignment: center;
+                            ExternalLinkIcon { size: 12px; icon-color: Theme.accent; }
+                        }
+                        Text {
+                            text: "Open";
+                            color: Theme.accent;
+                            font-size: 12px;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+            }
+
+            // URL field
+            Rectangle {
+                height: 36px;
+                border-radius: Theme.radius-md;
+                background: Theme.bg-input;
+                border-width: url-input.has-focus ? 1.5px : 1px;
+                border-color: url-input.has-focus ? Theme.accent : Theme.border;
+
+                animate border-color { duration: 160ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+
+                HorizontalLayout {
+                    padding-left: 11px;
+                    padding-right: 11px;
+                    spacing: 8px;
+
+                    VerticalLayout {
+                        alignment: center;
+                        LinkIcon { size: 14px; icon-color: Theme.text-tertiary; }
+                    }
+
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        clip: true;
+
+                        if root.url-value == "": Text {
+                            text: "https://example.com";
+                            color: Theme.text-tertiary;
+                            font-size: 13px;
+                            vertical-alignment: center;
+                            width: parent.width;
+                            height: parent.height;
+                        }
+
+                        url-input := TextInput {
+                            text <=> root.url-value;
+                            color: Theme.text-primary;
+                            selection-background-color: Theme.selection-bg;
+                            selection-foreground-color: Theme.text-primary;
+                            font-size: 13px;
+                            single-line: true;
+                            vertical-alignment: center;
+                            width: parent.width;
+                            height: parent.height;
+                            accepted => { root.apply-link(root.url-value, root.label-value); }
+                        }
+                    }
+                }
+            }
+
+            // Optional display text field
+            Rectangle {
+                height: 36px;
+                border-radius: Theme.radius-md;
+                background: Theme.bg-input;
+                border-width: lbl-input.has-focus ? 1.5px : 1px;
+                border-color: lbl-input.has-focus ? Theme.accent : Theme.border;
+
+                animate border-color { duration: 160ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+
+                HorizontalLayout {
+                    padding-left: 11px;
+                    padding-right: 11px;
+
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        clip: true;
+
+                        if root.label-value == "": Text {
+                            text: "Display text (optional)";
+                            color: Theme.text-tertiary;
+                            font-size: 13px;
+                            vertical-alignment: center;
+                            width: parent.width;
+                            height: parent.height;
+                        }
+
+                        lbl-input := TextInput {
+                            text <=> root.label-value;
+                            color: Theme.text-primary;
+                            selection-background-color: Theme.selection-bg;
+                            selection-foreground-color: Theme.text-primary;
+                            font-size: 13px;
+                            single-line: true;
+                            vertical-alignment: center;
+                            width: parent.width;
+                            height: parent.height;
+                            accepted => { root.apply-link(root.url-value, root.label-value); }
+                        }
+                    }
+                }
+            }
+
+            HorizontalLayout {
+                alignment: space-between;
+                padding-top: 2px;
+
+                if root.editing-existing: Rectangle {
+                    height: 32px;
+                    border-radius: Theme.radius-md;
+                    background: rm-ta.has-hover ? Theme.danger-bg : transparent;
+
+                    rm-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.remove-link(); }
+                    }
+                    HorizontalLayout {
+                        padding-left: 12px;
+                        padding-right: 12px;
+                        alignment: center;
+                        Text {
+                            text: "Remove Link";
+                            color: Theme.danger;
+                            font-size: 12.5px;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+
+                if !root.editing-existing: Rectangle { width: 1px; }
+
+                HorizontalLayout {
+                    spacing: 8px;
+
+                    Rectangle {
+                        height: 32px;
+                        border-radius: Theme.radius-md;
+                        background: can-ta.has-hover ? Theme.bg-selected-nav : Theme.bg-hover;
+
+                        can-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.cancelled(); }
+                        }
+                        HorizontalLayout {
+                            padding-left: 14px;
+                            padding-right: 14px;
+                            alignment: center;
+                            Text {
+                                text: "Cancel";
+                                color: Theme.text-primary;
+                                font-size: 13px;
+                                font-weight: 600;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        height: 32px;
+                        border-radius: Theme.radius-md;
+                        background: app-ta.has-hover ? Theme.accent-hover : Theme.accent;
+
+                        app-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.apply-link(root.url-value, root.label-value); }
+                        }
+                        HorizontalLayout {
+                            padding-left: 16px;
+                            padding-right: 16px;
+                            alignment: center;
+                            Text {
+                                text: "Apply";
+                                color: Theme.accent-text;
+                                font-size: 13px;
+                                font-weight: 600;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

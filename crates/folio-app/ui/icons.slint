@@ -16,7 +16,7 @@ component SvgIcon inherits Rectangle {
         colorize: root.icon-color;
         image-fit: contain;
 
-        animate colorize { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+        animate colorize { duration: 200ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
     }
 }
 
@@ -91,6 +91,66 @@ export component LockIcon inherits SvgIcon {
     source: @image-url("../assets/icons/lock.svg");
 }
 
+export component ChecklistIcon inherits SvgIcon {
+    source: @image-url("../assets/icons/checklist.svg");
+}
+
+export component ListBulletIcon inherits SvgIcon {
+    source: @image-url("../assets/icons/list-bullet.svg");
+}
+
+export component ListOrderedIcon inherits SvgIcon {
+    source: @image-url("../assets/icons/list-ordered.svg");
+}
+
+export component ListDashedIcon inherits SvgIcon {
+    source: @image-url("../assets/icons/list-dashed.svg");
+}
+
+export component TableIcon inherits SvgIcon {
+    source: @image-url("../assets/icons/table.svg");
+}
+
+export component CodeIcon inherits SvgIcon {
+    source: @image-url("../assets/icons/code.svg");
+}
+
+export component QuoteIcon inherits SvgIcon {
+    source: @image-url("../assets/icons/quote.svg");
+}
+
+export component DividerIcon inherits SvgIcon {
+    source: @image-url("../assets/icons/divider.svg");
+}
+
+export component LinkIcon inherits SvgIcon {
+    source: @image-url("../assets/icons/link.svg");
+}
+
+export component ExternalLinkIcon inherits SvgIcon {
+    source: @image-url("../assets/icons/external-link.svg");
+}
+
+export component HighlighterIcon inherits SvgIcon {
+    source: @image-url("../assets/icons/highlighter.svg");
+}
+
+export component ChevronUpIcon inherits SvgIcon {
+    source: @image-url("../assets/icons/chevron-up.svg");
+}
+
+export component ChevronDownIcon inherits SvgIcon {
+    source: @image-url("../assets/icons/chevron-down.svg");
+}
+
+export component IndentIncreaseIcon inherits SvgIcon {
+    source: @image-url("../assets/icons/indent-increase.svg");
+}
+
+export component IndentDecreaseIcon inherits SvgIcon {
+    source: @image-url("../assets/icons/indent-decrease.svg");
+}
+
 export component IconSlot inherits Rectangle {
     in property <length> slot-width: 18px;
     in property <length> slot-height: 18px;
@@ -112,21 +172,56 @@ export component IconButton inherits Rectangle {
     in property <bool> active: false;
     in property <bool> danger: false;
     in property <length> btn-size: 30px;
+    in property <length> corner-radius: Theme.radius-sm;
     callback clicked();
 
     width: btn-size;
     height: btn-size;
-    border-radius: Theme.radius-sm;
+    border-radius: corner-radius;
     background: ta.pressed ? (danger ? Theme.danger-bg : Theme.bg-selected-nav)
               : ta.has-hover ? (danger ? Theme.danger-bg : Theme.bg-hover)
               : active ? Theme.bg-selected-nav
               : transparent;
-    transform-scale: ta.pressed ? 0.90 : (ta.has-hover ? 1.03 : 1.0);
-    opacity: ta.pressed ? 0.85 : 1.0;
+    transform-scale: ta.pressed ? 0.91 : (ta.has-hover ? 1.03 : 1.0);
+    opacity: ta.pressed ? 0.88 : 1.0;
 
     animate background { duration: 180ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
     animate transform-scale { duration: 140ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
     animate opacity { duration: 120ms; easing: ease-out; }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+
+    HorizontalLayout {
+        alignment: center;
+        VerticalLayout {
+            alignment: center;
+            @children
+        }
+    }
+}
+
+/// Tactile circular/capsule button crafted for floating Apple-Notes-style pill toolbar groups.
+export component CapsuleButton inherits Rectangle {
+    in property <bool> active: false;
+    in property <bool> danger: false;
+    in property <length> btn-width: 32px;
+    in property <length> btn-height: 28px;
+    callback clicked();
+
+    width: btn-width;
+    height: btn-height;
+    border-radius: 14px;
+    background: ta.pressed ? (danger ? Theme.danger-bg : Theme.bg-capsule-active)
+              : active ? Theme.bg-capsule-active
+              : ta.has-hover ? (danger ? Theme.danger-bg : Theme.bg-capsule-hover)
+              : transparent;
+    transform-scale: ta.pressed ? 0.92 : (ta.has-hover ? 1.02 : 1.0);
+
+    animate background { duration: 180ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+    animate transform-scale { duration: 140ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
 
     ta := TouchArea {
         mouse-cursor: pointer;

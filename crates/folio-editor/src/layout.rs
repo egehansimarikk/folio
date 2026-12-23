@@ -1,21 +1,37 @@
 use std::ops::Range;
 
-use cosmic_text::{Attrs, Buffer, Family, FontSystem, Metrics, Shaping, Style, SwashCache, Weight, Wrap};
+use cosmic_text::{
+    Attrs, Buffer, Family, FontSystem, Metrics, Shaping, Style, SwashCache, Weight, Wrap,
+};
 use folio_core::{
-    Block, BlockId, BlockKind, DocPos, Document, HighlightColor, InlineSpan, MarkFlags, Selection,
-    TextStyle,
+    Block, BlockId, BlockKind, DocPos, Document, FindMatch, HighlightColor, InlineSpan, ListType,
+    MarkFlags, Selection, TextStyle, ops,
 };
 
+use crate::table::{
+    TABLE_FONT_SIZE, TABLE_LINE_HEIGHT, TABLE_SPACING_AFTER, TABLE_SPACING_BEFORE, TableLayout,
+};
 use crate::theme::{BlockMetrics, EditorPalette};
 
 /// Maximum readable text column width (logical px), centered cleanly in wide viewports.
 pub const MAX_COLUMN_WIDTH: f32 = 740.0;
 /// Minimum horizontal padding on each side of the text column (logical px).
-pub const MIN_HORIZONTAL_PADDING: f32 = 28.0;
+pub const MIN_HORIZONTAL_PADDING: f32 = 32.0;
 /// Top padding above the first block (logical px).
 pub const TOP_PADDING: f32 = 16.0;
 /// Bottom breathing space below the last block (logical px).
 pub const BOTTOM_PADDING: f32 = 140.0;
+
+/// Horizontal indent per list nesting level (logical px).
+pub const LIST_INDENT_STEP: f32 = 24.0;
+/// Gutter width reserved for bullet / dash / number / checkbox marker (logical px).
+pub const LIST_MARKER_GUTTER: f32 = 26.0;
+/// Left text inset inside a blockquote (logical px).
+pub const BLOCKQUOTE_INSET: f32 = 18.0;
+/// Inner horizontal padding inside a code block card (logical px).
+pub const CODE_BLOCK_PAD_X: f32 = 14.0;
+/// Inner vertical padding inside a code block card (logical px).
+pub const CODE_BLOCK_PAD_Y: f32 = 11.0;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RectF {
@@ -23,6 +39,12 @@ pub struct RectF {
     pub y: f32,
     pub width: f32,
     pub height: f32,
+}
+
+impl RectF {
+    pub fn contains(self, x: f32, y: f32) -> bool {
+        x >= self.x && x <= self.x + self.width && y >= self.y && y <= self.y + self.height
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -40,18 +62,46 @@ pub struct SpanDecoration {
     pub strikethrough: bool,
     pub highlight: Option<HighlightColor>,
     pub is_link: bool,
+    pub is_code: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BlockVisualKind {
+    Paragraph(TextStyle),
+    ListItem {
+        list_type: ListType,
+        indent: u8,
+        checked: bool,
+        ordinal: usize,
+    },
+    Blockquote,
+    CodeBlock {
+        language: Option<String>,
+    },
+    Divider,
+    Table {
+        rows: usize,
+        cols: usize,
+        width_bits: Vec<u32>,
+    },
 }
 
 /// Cached `cosmic-text` layout for a single document block.
 pub struct BlockLayout {
     pub block_id: BlockId,
-    pub style: TextStyle,
+    pub visual_kind: BlockVisualKind,
     pub metrics: BlockMetrics,
     pub y_top: f32,
     pub text_y: f32,
+    pub text_x_offset: f32,
+    pub text_width: f32,
     pub content_height: f32,
     pub total_height: f32,
     pub text_len: usize,
+    pub line_byte_starts: Vec<usize>,
+    pub checkbox_rect: Option<RectF>,
+    pub card_rect: Option<RectF>,
+    pub table_layout: Option<Box<TableLayout>>,
     pub buffer: Buffer,
     pub decorations: Vec<SpanDecoration>,
     pub dirty: bool,
@@ -130,6 +180,8 @@ impl DocumentLayout {
             for blk in &mut self.blocks {
                 blk.dirty = true;
             }
+        } else {
+            self.recompute_vertical_positions();
         }
         true
     }
@@ -153,23 +205,26 @@ impl DocumentLayout {
         let theme_changed = self.palette_dark != palette.dark;
         self.palette_dark = palette.dark;
 
-        // Resize or rebuild block entries when block count or IDs differ.
+        let visual_kinds = compute_visual_kinds(&doc.blocks);
+
         if self.blocks.len() == doc.blocks.len() {
             for (idx, block) in doc.blocks.iter().enumerate() {
+                let expected_kind = &visual_kinds[idx];
                 let needs_rebuild = theme_changed
                     || self.blocks[idx].dirty
                     || self.blocks[idx].block_id != block.id
-                    || self.blocks[idx].text_len != folio_core::ops::block_text_len(block)
-                    || self.blocks[idx].style != block_text_style(block);
+                    || self.blocks[idx].text_len != ops::block_text_len(block)
+                    || self.blocks[idx].visual_kind != *expected_kind;
 
                 if needs_rebuild {
-                    self.blocks[idx] = self.build_block_layout(block, palette);
+                    self.blocks[idx] =
+                        self.build_block_layout(block, expected_kind.clone(), palette);
                 }
             }
         } else {
             self.blocks.clear();
-            for block in &doc.blocks {
-                let entry = self.build_block_layout(block, palette);
+            for (idx, block) in doc.blocks.iter().enumerate() {
+                let entry = self.build_block_layout(block, visual_kinds[idx].clone(), palette);
                 self.blocks.push(entry);
             }
         }
@@ -178,7 +233,7 @@ impl DocumentLayout {
     }
 
     /// Explicitly marks a block range dirty so the next `sync_document` reshapes them
-    /// (important when a block's text changed length-neutrally, e.g., replacing `"a"` with `"b"`).
+    /// (important when a block's text changed length-neutrally or inline marks changed).
     pub fn mark_blocks_dirty(&mut self, range: Range<usize>) {
         let start = range.start.min(self.blocks.len());
         let end = range.end.min(self.blocks.len());
@@ -187,34 +242,144 @@ impl DocumentLayout {
         }
     }
 
-    fn build_block_layout(&mut self, block: &Block, palette: EditorPalette) -> BlockLayout {
-        let style = block_text_style(block);
-        let metrics = BlockMetrics::for_style(style);
+    fn build_block_layout(
+        &mut self,
+        block: &Block,
+        visual_kind: BlockVisualKind,
+        palette: EditorPalette,
+    ) -> BlockLayout {
+        let metrics = metrics_for_visual_kind(&visual_kind);
+        let (text_x_offset, right_pad, extra_top, extra_bottom) = match &visual_kind {
+            BlockVisualKind::ListItem { indent, .. } => (
+                f32::from(*indent) * LIST_INDENT_STEP + LIST_MARKER_GUTTER,
+                0.0,
+                0.0,
+                0.0,
+            ),
+            BlockVisualKind::Blockquote => (BLOCKQUOTE_INSET, 10.0, 6.0, 6.0),
+            BlockVisualKind::CodeBlock { .. } => (
+                CODE_BLOCK_PAD_X,
+                CODE_BLOCK_PAD_X,
+                CODE_BLOCK_PAD_Y,
+                CODE_BLOCK_PAD_Y,
+            ),
+            BlockVisualKind::Paragraph(_)
+            | BlockVisualKind::Divider
+            | BlockVisualKind::Table { .. } => (0.0, 0.0, 0.0, 0.0),
+        };
+
+        let text_width = (self.column_width - text_x_offset - right_pad).max(100.0);
+
+        // Table delegates layout to isolated TableLayout.
+        if let BlockKind::Table { col_widths, rows } = &block.kind {
+            let tbl = TableLayout::build(
+                col_widths,
+                rows,
+                self.column_width,
+                &mut self.font_system,
+                palette,
+            );
+            let content_height = tbl.total_height;
+            let total_height = metrics.spacing_before + content_height + metrics.spacing_after;
+            let buffer = Buffer::new(
+                &mut self.font_system,
+                Metrics::new(TABLE_FONT_SIZE, TABLE_LINE_HEIGHT),
+            );
+            return BlockLayout {
+                block_id: block.id,
+                visual_kind,
+                metrics,
+                y_top: 0.0,
+                text_y: 0.0,
+                text_x_offset: 0.0,
+                text_width: self.column_width,
+                content_height,
+                total_height,
+                text_len: ops::block_text_len(block),
+                line_byte_starts: vec![0],
+                checkbox_rect: None,
+                card_rect: None,
+                table_layout: Some(Box::new(tbl)),
+                buffer,
+                decorations: Vec::new(),
+                dirty: false,
+            };
+        }
+
+        // Divider has no shaped text buffer.
+        if matches!(visual_kind, BlockVisualKind::Divider) {
+            let buffer = Buffer::new(
+                &mut self.font_system,
+                Metrics::new(metrics.font_size, metrics.line_height),
+            );
+            let content_height = 6.0;
+            let total_height = metrics.spacing_before + content_height + metrics.spacing_after;
+            return BlockLayout {
+                block_id: block.id,
+                visual_kind,
+                metrics,
+                y_top: 0.0,
+                text_y: 0.0,
+                text_x_offset: 0.0,
+                text_width: self.column_width,
+                content_height,
+                total_height,
+                text_len: 0,
+                line_byte_starts: vec![0],
+                checkbox_rect: None,
+                card_rect: None,
+                table_layout: None,
+                buffer,
+                decorations: Vec::new(),
+                dirty: false,
+            };
+        }
+
         let spans = extract_block_spans(block);
-        let text_len: usize = spans.iter().map(|s| s.text.len()).sum();
+        let plain = block.plain_text();
+        let text_len = plain.len();
+        let line_byte_starts = compute_line_byte_starts(&plain);
 
         let mut buffer = Buffer::new(
             &mut self.font_system,
             Metrics::new(metrics.font_size, metrics.line_height),
         );
         buffer.set_wrap(Wrap::WordOrGlyph);
-        buffer.set_size(Some(self.column_width), None);
+        buffer.set_size(Some(text_width), None);
 
         let base_family = if metrics.monospace {
             Family::Monospace
         } else {
             Family::SansSerif
         };
-        let default_attrs = Attrs::new()
+        let is_checked_item = matches!(
+            visual_kind,
+            BlockVisualKind::ListItem {
+                list_type: ListType::Checklist,
+                checked: true,
+                ..
+            }
+        );
+        let base_color = if is_checked_item || matches!(visual_kind, BlockVisualKind::Blockquote) {
+            palette.text_secondary
+        } else {
+            palette.text_primary
+        };
+        let mut default_attrs = Attrs::new()
             .family(base_family)
             .weight(metrics.weight)
-            .color(palette.text_primary.to_cosmic());
+            .color(base_color.to_cosmic());
+        if matches!(visual_kind, BlockVisualKind::Blockquote) {
+            default_attrs = default_attrs.style(Style::Italic);
+        }
 
         let mut decorations = Vec::new();
         let mut cursor = 0usize;
 
         if spans.is_empty() {
             buffer.set_text("", &default_attrs, Shaping::Advanced, None);
+        } else if matches!(visual_kind, BlockVisualKind::CodeBlock { .. }) {
+            buffer.set_text(&plain, &default_attrs, Shaping::Advanced, None);
         } else {
             let mut rich_runs: Vec<(&str, Attrs<'_>)> = Vec::with_capacity(spans.len());
             for span in &spans {
@@ -235,18 +400,23 @@ impl DocumentLayout {
                     attrs = attrs.color(palette.link.to_cosmic());
                 }
 
+                let is_code = span.marks.contains(MarkFlags::CODE);
                 if span.marks.contains(MarkFlags::UNDERLINE)
                     || span.marks.contains(MarkFlags::STRIKETHROUGH)
                     || span.highlight.is_some()
                     || span.link.is_some()
+                    || is_code
+                    || is_checked_item
                 {
                     decorations.push(SpanDecoration {
                         start,
                         end: cursor,
                         underline: span.marks.contains(MarkFlags::UNDERLINE) || span.link.is_some(),
-                        strikethrough: span.marks.contains(MarkFlags::STRIKETHROUGH),
+                        strikethrough: span.marks.contains(MarkFlags::STRIKETHROUGH)
+                            || is_checked_item,
                         highlight: span.highlight,
                         is_link: span.link.is_some(),
+                        is_code,
                     });
                 }
 
@@ -265,17 +435,24 @@ impl DocumentLayout {
             }
         }
 
-        let total_height = metrics.spacing_before + content_height + metrics.spacing_after;
+        let total_height =
+            metrics.spacing_before + extra_top + content_height + extra_bottom + metrics.spacing_after;
 
         BlockLayout {
             block_id: block.id,
-            style,
+            visual_kind,
             metrics,
             y_top: 0.0,
             text_y: 0.0,
+            text_x_offset,
+            text_width,
             content_height,
             total_height,
             text_len,
+            line_byte_starts,
+            checkbox_rect: None,
+            card_rect: None,
+            table_layout: None,
             buffer,
             decorations,
             dirty: false,
@@ -284,9 +461,58 @@ impl DocumentLayout {
 
     fn recompute_vertical_positions(&mut self) {
         let mut y = TOP_PADDING;
+        let col_x = self.column_x;
+        let col_w = self.column_width;
+
         for blk in &mut self.blocks {
             blk.y_top = y;
-            blk.text_y = y + blk.metrics.spacing_before;
+            match &blk.visual_kind {
+                BlockVisualKind::CodeBlock { .. } => {
+                    let card_y = y + blk.metrics.spacing_before;
+                    let card_h = blk.content_height + CODE_BLOCK_PAD_Y * 2.0;
+                    blk.text_y = card_y + CODE_BLOCK_PAD_Y;
+                    blk.card_rect = Some(RectF {
+                        x: col_x,
+                        y: card_y,
+                        width: col_w,
+                        height: card_h,
+                    });
+                    blk.checkbox_rect = None;
+                }
+                BlockVisualKind::Blockquote => {
+                    let card_y = y + blk.metrics.spacing_before;
+                    let card_h = blk.content_height + 12.0;
+                    blk.text_y = card_y + 6.0;
+                    blk.card_rect = Some(RectF {
+                        x: col_x,
+                        y: card_y,
+                        width: col_w,
+                        height: card_h,
+                    });
+                    blk.checkbox_rect = None;
+                }
+                BlockVisualKind::ListItem {
+                    list_type: ListType::Checklist,
+                    indent,
+                    ..
+                } => {
+                    blk.text_y = y + blk.metrics.spacing_before;
+                    blk.card_rect = None;
+                    let cb_x = col_x + f32::from(*indent) * LIST_INDENT_STEP + 1.0;
+                    let cb_y = blk.text_y + (blk.metrics.line_height - 20.0) * 0.5;
+                    blk.checkbox_rect = Some(RectF {
+                        x: cb_x,
+                        y: cb_y,
+                        width: 22.0,
+                        height: 22.0,
+                    });
+                }
+                _ => {
+                    blk.text_y = y + blk.metrics.spacing_before;
+                    blk.card_rect = None;
+                    blk.checkbox_rect = None;
+                }
+            }
             y += blk.total_height;
         }
         self.total_height = y + BOTTOM_PADDING;
@@ -308,6 +534,118 @@ impl DocumentLayout {
         start.min(self.blocks.len())..end.min(self.blocks.len())
     }
 
+    /// Returns the isolated [`TableLayout`] for `block_idx` if that block is a table.
+    pub fn table_layout_at(&self, block_idx: usize) -> Option<&TableLayout> {
+        self.blocks.get(block_idx)?.table_layout.as_deref()
+    }
+
+    /// Checks whether document-space coordinates `(x, y)` hit an interactive checklist checkbox.
+    pub fn hit_test_checkbox(&self, x: f32, y: f32) -> Option<usize> {
+        if self.blocks.is_empty() {
+            return None;
+        }
+        let idx = self.blocks.partition_point(|b| b.y_top + b.total_height <= y);
+        let candidate = idx.min(self.blocks.len() - 1);
+        if let Some(rect) = self.blocks[candidate].checkbox_rect
+            && rect.contains(x, y)
+        {
+            return Some(candidate);
+        }
+        None
+    }
+
+    /// Checks whether document-space coordinates `(x, y)` hit a draggable table column divider.
+    /// Returns `(block_idx, divider_idx)`.
+    pub fn hit_test_table_divider(&self, x: f32, y: f32) -> Option<(usize, usize)> {
+        if self.blocks.is_empty() {
+            return None;
+        }
+        let idx = self.blocks.partition_point(|b| b.y_top + b.total_height <= y);
+        if idx >= self.blocks.len() {
+            return None;
+        }
+        let blk = &self.blocks[idx];
+        let tbl = blk.table_layout.as_deref()?;
+        let div = tbl.hit_test_divider(self.column_x, blk.text_y, x, y)?;
+        Some((idx, div))
+    }
+
+    /// Checks whether document-space coordinates `(x, y)` hit a table cell, returning
+    /// `(block_idx, row, col, clamped_byte_offset)`.
+    pub fn hit_test_table_cell(
+        &self,
+        doc: &Document,
+        x: f32,
+        y: f32,
+    ) -> Option<(usize, usize, usize, usize)> {
+        if self.blocks.is_empty() {
+            return None;
+        }
+        let idx = self.blocks.partition_point(|b| b.y_top + b.total_height <= y);
+        if idx >= self.blocks.len() {
+            return None;
+        }
+        let blk = &self.blocks[idx];
+        let tbl = blk.table_layout.as_deref()?;
+        if y < blk.text_y || y > blk.text_y + tbl.total_height {
+            return None;
+        }
+        let (row, col, raw_off) = tbl.hit_test_cell(self.column_x, blk.text_y, x, y);
+        let text = folio_core::table_ops::cell_plain_text(doc, idx, row, col);
+        let offset = ops::clamp_to_char_boundary(&text, raw_off);
+        Some((idx, row, col, offset))
+    }
+
+    /// Checks whether document-space coordinates `(x, y)` directly hit a linked text span
+    /// (including links inside table cells).
+    pub fn link_at_point(&self, doc: &Document, x: f32, y: f32) -> Option<String> {
+        if self.blocks.is_empty() || doc.blocks.is_empty() {
+            return None;
+        }
+        let idx = self.blocks.partition_point(|b| b.y_top + b.total_height <= y);
+        if idx >= self.blocks.len() {
+            return None;
+        }
+        let blk = &self.blocks[idx];
+        if let Some(tbl) = blk.table_layout.as_deref() {
+            let (row, col, raw_off) = tbl.hit_test_cell_glyph(self.column_x, blk.text_y, x, y)?;
+            let text = folio_core::table_ops::cell_plain_text(doc, idx, row, col);
+            let clamped = ops::clamp_to_char_boundary(&text, raw_off);
+            return ops::link_span_range_at(doc, DocPos::new(idx, clamped), Some((row, col)))
+                .map(|(_, _, url)| url);
+        }
+
+        let local_x = x - (self.column_x + blk.text_x_offset);
+        let local_y = y - blk.text_y;
+        if local_x < 0.0 || local_y < 0.0 || local_y > blk.content_height {
+            return None;
+        }
+
+        // Verify pointer x falls within an actual glyph run (not trailing whitespace on line).
+        let mut inside_glyph = false;
+        for run in blk.buffer.layout_runs() {
+            if local_y >= run.line_top && local_y < run.line_top + run.line_height {
+                let max_x = run
+                    .glyphs
+                    .iter()
+                    .map(|g| g.x + g.w)
+                    .fold(0.0f32, f32::max);
+                if local_x <= max_x + 2.0 {
+                    inside_glyph = true;
+                }
+                break;
+            }
+        }
+        if !inside_glyph {
+            return None;
+        }
+
+        let offset = hit_test_block(blk, local_x, local_y);
+        let text = doc.blocks[idx].plain_text();
+        let clamped = ops::clamp_to_char_boundary(&text, offset);
+        ops::link_span_range_at(doc, DocPos::new(idx, clamped), None).map(|(_, _, url)| url)
+    }
+
     /// Maps document-space logical coordinates `(x, y)` (where `y` already includes `scroll_y`)
     /// to a valid [`DocPos`] caret location.
     pub fn hit_test(&self, doc: &Document, x: f32, y: f32) -> DocPos {
@@ -323,18 +661,26 @@ impl DocumentLayout {
         };
 
         let blk = &self.blocks[block_idx];
-        let local_x = x - self.column_x;
+        if matches!(
+            blk.visual_kind,
+            BlockVisualKind::Divider | BlockVisualKind::Table { .. }
+        ) {
+            return DocPos::new(block_idx, 0);
+        }
+        let local_x = x - (self.column_x + blk.text_x_offset);
         let local_y = y - blk.text_y;
         let offset = hit_test_block(blk, local_x, local_y);
         let text = doc.blocks[block_idx].plain_text();
-        DocPos::new(
-            block_idx,
-            folio_core::ops::clamp_to_char_boundary(&text, offset),
-        )
+        DocPos::new(block_idx, ops::clamp_to_char_boundary(&text, offset))
     }
 
     /// Computes the logical caret rectangle `(x, y, height)` in document coordinates.
     pub fn caret_rect(&self, pos: DocPos) -> CaretRect {
+        self.caret_rect_for_cell(pos, None)
+    }
+
+    /// Computes the logical caret rectangle `(x, y, height)` supporting active table cells.
+    pub fn caret_rect_for_cell(&self, pos: DocPos, cell: Option<(usize, usize)>) -> CaretRect {
         if self.blocks.is_empty() {
             return CaretRect {
                 x: self.column_x,
@@ -345,13 +691,24 @@ impl DocumentLayout {
 
         let block_idx = pos.block.min(self.blocks.len() - 1);
         let blk = &self.blocks[block_idx];
+        if let Some(tbl) = blk.table_layout.as_deref() {
+            let (r, c) = cell.unwrap_or((0, 0));
+            return tbl.caret_rect_in_cell(self.column_x, blk.text_y, r, c, pos.offset);
+        }
+        if matches!(blk.visual_kind, BlockVisualKind::Divider) {
+            return CaretRect {
+                x: self.column_x,
+                y: blk.y_top + blk.metrics.spacing_before - 6.0,
+                height: 18.0,
+            };
+        }
         let (local_x, local_y, line_h) = caret_local_rect(blk, pos.offset);
 
         // Slightly inset caret vertically for crisp Apple-Notes proportions.
         let caret_h = (line_h * 0.86).max(blk.metrics.font_size + 2.0);
         let y_pad = (line_h - caret_h) * 0.5;
         CaretRect {
-            x: self.column_x + local_x,
+            x: self.column_x + blk.text_x_offset + local_x,
             y: blk.text_y + local_y + y_pad,
             height: caret_h,
         }
@@ -368,31 +725,29 @@ impl DocumentLayout {
         let blk = &self.blocks[block_idx];
         let runs = collect_visual_lines(blk);
         let cur_run = find_visual_line_for_offset(&runs, pos.offset);
-        let local_x = preferred_x - self.column_x;
+        let local_x = preferred_x - (self.column_x + blk.text_x_offset);
 
         if delta < 0 {
             if cur_run > 0 {
                 let target = runs[cur_run - 1];
                 let off = hit_test_block(blk, local_x, target.line_top + target.line_height * 0.5);
                 let text = doc.blocks[block_idx].plain_text();
-                return DocPos::new(
-                    block_idx,
-                    folio_core::ops::clamp_to_char_boundary(&text, off),
-                );
+                return DocPos::new(block_idx, ops::clamp_to_char_boundary(&text, off));
             }
             if block_idx > 0 {
                 let prev_idx = block_idx - 1;
                 let prev_blk = &self.blocks[prev_idx];
+                if matches!(prev_blk.visual_kind, BlockVisualKind::Divider) {
+                    return DocPos::new(prev_idx, 0);
+                }
                 let prev_runs = collect_visual_lines(prev_blk);
                 let target_y = prev_runs
                     .last()
                     .map_or(0.0, |r| r.line_top + r.line_height * 0.5);
-                let off = hit_test_block(prev_blk, local_x, target_y);
+                let prev_local_x = preferred_x - (self.column_x + prev_blk.text_x_offset);
+                let off = hit_test_block(prev_blk, prev_local_x, target_y);
                 let text = doc.blocks[prev_idx].plain_text();
-                return DocPos::new(
-                    prev_idx,
-                    folio_core::ops::clamp_to_char_boundary(&text, off),
-                );
+                return DocPos::new(prev_idx, ops::clamp_to_char_boundary(&text, off));
             }
             return DocPos::new(0, 0);
         }
@@ -402,27 +757,25 @@ impl DocumentLayout {
             let target = runs[cur_run + 1];
             let off = hit_test_block(blk, local_x, target.line_top + target.line_height * 0.5);
             let text = doc.blocks[block_idx].plain_text();
-            return DocPos::new(
-                block_idx,
-                folio_core::ops::clamp_to_char_boundary(&text, off),
-            );
+            return DocPos::new(block_idx, ops::clamp_to_char_boundary(&text, off));
         }
         if block_idx + 1 < self.blocks.len() {
             let next_idx = block_idx + 1;
             let next_blk = &self.blocks[next_idx];
+            if matches!(next_blk.visual_kind, BlockVisualKind::Divider) {
+                return DocPos::new(next_idx, 0);
+            }
             let next_runs = collect_visual_lines(next_blk);
             let target_y = next_runs
                 .first()
                 .map_or(0.0, |r| r.line_top + r.line_height * 0.5);
-            let off = hit_test_block(next_blk, local_x, target_y);
+            let next_local_x = preferred_x - (self.column_x + next_blk.text_x_offset);
+            let off = hit_test_block(next_blk, next_local_x, target_y);
             let text = doc.blocks[next_idx].plain_text();
-            return DocPos::new(
-                next_idx,
-                folio_core::ops::clamp_to_char_boundary(&text, off),
-            );
+            return DocPos::new(next_idx, ops::clamp_to_char_boundary(&text, off));
         }
 
-        folio_core::ops::doc_end(doc)
+        ops::doc_end(doc)
     }
 
     /// Returns `(start_byte, end_byte)` of the visual wrapped line containing `pos` (for Home/End).
@@ -440,8 +793,8 @@ impl DocumentLayout {
         let info = runs[cur];
         let text = doc.blocks[block_idx].plain_text();
         (
-            folio_core::ops::clamp_to_char_boundary(&text, info.start_byte),
-            folio_core::ops::clamp_to_char_boundary(&text, info.end_byte),
+            ops::clamp_to_char_boundary(&text, info.start_byte),
+            ops::clamp_to_char_boundary(&text, info.end_byte),
         )
     }
 
@@ -460,6 +813,15 @@ impl DocumentLayout {
         let mut rects = Vec::new();
         for b_idx in range_start..=range_end {
             let blk = &self.blocks[b_idx];
+            if matches!(blk.visual_kind, BlockVisualKind::Divider) {
+                rects.push(RectF {
+                    x: self.column_x,
+                    y: blk.y_top + blk.metrics.spacing_before - 2.0,
+                    width: self.column_width,
+                    height: 10.0,
+                });
+                continue;
+            }
             let sel_start = if b_idx == start.block { start.offset } else { 0 };
             let sel_end = if b_idx == end.block {
                 end.offset
@@ -469,7 +831,7 @@ impl DocumentLayout {
             let extends_to_next_block = b_idx < end.block;
             collect_block_range_rects(
                 blk,
-                self.column_x,
+                self.column_x + blk.text_x_offset,
                 sel_start,
                 sel_end,
                 extends_to_next_block,
@@ -479,7 +841,7 @@ impl DocumentLayout {
         rects
     }
 
-    /// Computes highlight/underline/strikethrough rectangles for a byte range in a single block.
+    /// Computes highlight/underline/strikethrough/find rectangles for a byte range in a single block.
     pub(crate) fn range_rects_in_block(
         &self,
         block_idx: usize,
@@ -488,17 +850,219 @@ impl DocumentLayout {
         out: &mut Vec<RectF>,
     ) {
         if let Some(blk) = self.blocks.get(block_idx) {
-            collect_block_range_rects(blk, self.column_x, start, end, false, out);
+            collect_block_range_rects(
+                blk,
+                self.column_x + blk.text_x_offset,
+                start,
+                end,
+                false,
+                out,
+            );
+        }
+    }
+
+    /// Computes document-space bounding rectangles for a [`FindMatch`] (including table cells).
+    pub fn match_rects(&self, m: FindMatch, out: &mut Vec<RectF>) {
+        if let Some((row, col)) = m.cell {
+            if let Some(blk) = self.blocks.get(m.block)
+                && let Some(tbl) = blk.table_layout.as_deref()
+            {
+                tbl.range_rects_in_cell(
+                    self.column_x,
+                    blk.text_y,
+                    row,
+                    col,
+                    m.start,
+                    m.end,
+                    out,
+                );
+            }
+        } else {
+            self.range_rects_in_block(m.block, m.start, m.end, out);
         }
     }
 }
 
-fn block_text_style(block: &Block) -> TextStyle {
-    match &block.kind {
-        BlockKind::Paragraph { style, .. } => *style,
-        BlockKind::CodeBlock { .. } => TextStyle::Monospaced,
-        _ => TextStyle::Body,
+/// Formats a numbered list marker cleanly per indent depth (`1.`, `a.`, `i.`).
+pub(crate) fn format_list_ordinal(indent: u8, ordinal: usize) -> String {
+    match indent % 3 {
+        0 => format!("{ordinal}."),
+        1 => {
+            let idx = (ordinal.saturating_sub(1)) % 26;
+            let ch = char::from(b'a' + idx as u8);
+            format!("{ch}.")
+        }
+        _ => format!("{}.", to_roman_lower(ordinal)),
     }
+}
+
+fn to_roman_lower(mut n: usize) -> String {
+    const TABLE: &[(usize, &str)] = &[
+        (1000, "m"),
+        (900, "cm"),
+        (500, "d"),
+        (400, "cd"),
+        (100, "c"),
+        (90, "xc"),
+        (50, "l"),
+        (40, "xl"),
+        (10, "x"),
+        (9, "ix"),
+        (5, "v"),
+        (4, "iv"),
+        (1, "i"),
+    ];
+    if n == 0 || n > 3999 {
+        return n.to_string();
+    }
+    let mut out = String::new();
+    for &(val, sym) in TABLE {
+        while n >= val {
+            out.push_str(sym);
+            n -= val;
+        }
+    }
+    out
+}
+
+fn compute_visual_kinds(blocks: &[Block]) -> Vec<BlockVisualKind> {
+    let mut out = Vec::with_capacity(blocks.len());
+    let mut numbered_stack: Vec<(u8, usize)> = Vec::new();
+
+    for block in blocks {
+        match &block.kind {
+            BlockKind::Paragraph { style, .. } => {
+                numbered_stack.clear();
+                out.push(BlockVisualKind::Paragraph(*style));
+            }
+            BlockKind::ListItem {
+                list_type,
+                indent,
+                checked,
+                ..
+            } => {
+                let ordinal = if *list_type == ListType::Numbered {
+                    while let Some(&(lvl, _)) = numbered_stack.last() {
+                        if lvl > *indent {
+                            numbered_stack.pop();
+                        } else {
+                            break;
+                        }
+                    }
+                    if let Some(&mut (lvl, ref mut count)) = numbered_stack.last_mut()
+                        && lvl == *indent
+                    {
+                        *count += 1;
+                        *count
+                    } else {
+                        numbered_stack.push((*indent, 1));
+                        1
+                    }
+                } else {
+                    while let Some(&(lvl, _)) = numbered_stack.last() {
+                        if lvl >= *indent {
+                            numbered_stack.pop();
+                        } else {
+                            break;
+                        }
+                    }
+                    0
+                };
+                out.push(BlockVisualKind::ListItem {
+                    list_type: *list_type,
+                    indent: *indent,
+                    checked: checked.unwrap_or(false),
+                    ordinal,
+                });
+            }
+            BlockKind::Blockquote { .. } => {
+                numbered_stack.clear();
+                out.push(BlockVisualKind::Blockquote);
+            }
+            BlockKind::CodeBlock { language, .. } => {
+                numbered_stack.clear();
+                out.push(BlockVisualKind::CodeBlock {
+                    language: language.clone(),
+                });
+            }
+            BlockKind::Divider => {
+                numbered_stack.clear();
+                out.push(BlockVisualKind::Divider);
+            }
+            BlockKind::Table { col_widths, rows } => {
+                numbered_stack.clear();
+                let r_len = rows.len();
+                let c_len = rows.first().map_or(0, Vec::len);
+                let width_bits = col_widths.iter().map(|w| w.to_bits()).collect();
+                out.push(BlockVisualKind::Table {
+                    rows: r_len,
+                    cols: c_len,
+                    width_bits,
+                });
+            }
+            _ => {
+                numbered_stack.clear();
+                out.push(BlockVisualKind::Paragraph(TextStyle::Body));
+            }
+        }
+    }
+    out
+}
+
+fn metrics_for_visual_kind(kind: &BlockVisualKind) -> BlockMetrics {
+    match kind {
+        BlockVisualKind::Paragraph(style) => BlockMetrics::for_style(*style),
+        BlockVisualKind::ListItem { .. } => BlockMetrics {
+            font_size: 15.0,
+            line_height: 23.0,
+            spacing_before: 1.5,
+            spacing_after: 4.0,
+            weight: Weight::NORMAL,
+            monospace: false,
+        },
+        BlockVisualKind::Blockquote => BlockMetrics {
+            font_size: 15.0,
+            line_height: 23.0,
+            spacing_before: 6.0,
+            spacing_after: 8.0,
+            weight: Weight::NORMAL,
+            monospace: false,
+        },
+        BlockVisualKind::CodeBlock { .. } => BlockMetrics {
+            font_size: 13.5,
+            line_height: 20.5,
+            spacing_before: 7.0,
+            spacing_after: 9.0,
+            weight: Weight::NORMAL,
+            monospace: true,
+        },
+        BlockVisualKind::Divider => BlockMetrics {
+            font_size: 14.0,
+            line_height: 18.0,
+            spacing_before: 10.0,
+            spacing_after: 10.0,
+            weight: Weight::NORMAL,
+            monospace: false,
+        },
+        BlockVisualKind::Table { .. } => BlockMetrics {
+            font_size: TABLE_FONT_SIZE,
+            line_height: TABLE_LINE_HEIGHT,
+            spacing_before: TABLE_SPACING_BEFORE,
+            spacing_after: TABLE_SPACING_AFTER,
+            weight: Weight::NORMAL,
+            monospace: false,
+        },
+    }
+}
+
+fn compute_line_byte_starts(text: &str) -> Vec<usize> {
+    let mut starts = vec![0usize];
+    for (idx, b) in text.bytes().enumerate() {
+        if b == b'\n' {
+            starts.push(idx + 1);
+        }
+    }
+    starts
 }
 
 fn extract_block_spans(block: &Block) -> Vec<InlineSpan> {
@@ -527,17 +1091,18 @@ fn extract_block_spans(block: &Block) -> Vec<InlineSpan> {
 fn collect_visual_lines(blk: &BlockLayout) -> Vec<VisualLineInfo> {
     let mut lines = Vec::new();
     for run in blk.buffer.layout_runs() {
+        let base = blk.line_byte_starts.get(run.line_i).copied().unwrap_or(0);
         let mut start_byte = usize::MAX;
-        let mut end_byte = 0usize;
+        let mut end_byte = base;
         let mut max_x = 0.0f32;
         for glyph in run.glyphs {
-            start_byte = start_byte.min(glyph.start);
-            end_byte = end_byte.max(glyph.end);
+            start_byte = start_byte.min(base + glyph.start);
+            end_byte = end_byte.max(base + glyph.end);
             max_x = max_x.max(glyph.x + glyph.w);
         }
         if start_byte == usize::MAX {
-            start_byte = 0;
-            end_byte = 0;
+            start_byte = base;
+            end_byte = base;
         }
         lines.push(VisualLineInfo {
             line_top: run.line_top,
@@ -562,8 +1127,8 @@ fn collect_visual_lines(blk: &BlockLayout) -> Vec<VisualLineInfo> {
 fn find_visual_line_for_offset(runs: &[VisualLineInfo], offset: usize) -> usize {
     for (i, run) in runs.iter().enumerate() {
         if offset >= run.start_byte && offset <= run.end_byte {
-            // If offset sits on the exact boundary between two wrapped lines, prefer the
-            // earlier line unless it's strictly the start of the next line.
+            // If offset sits on the exact boundary between two wrapped visual lines of the same
+            // logical line, prefer the start of the next wrapped line.
             if offset == run.end_byte
                 && i + 1 < runs.len()
                 && runs[i + 1].start_byte == offset
@@ -596,25 +1161,26 @@ fn hit_test_block(blk: &BlockLayout, local_x: f32, local_y: f32) -> usize {
     }
 
     let run = &runs[chosen_run_idx.unwrap_or(runs.len() - 1)];
+    let base = blk.line_byte_starts.get(run.line_i).copied().unwrap_or(0);
     if run.glyphs.is_empty() {
-        return 0;
+        return base;
     }
 
     if local_x <= 0.0 {
-        return run.glyphs.iter().map(|g| g.start).min().unwrap_or(0);
+        return base + run.glyphs.iter().map(|g| g.start).min().unwrap_or(0);
     }
 
     for glyph in run.glyphs {
         let mid = glyph.x + glyph.w * 0.5;
         if local_x < mid {
-            return glyph.start;
+            return base + glyph.start;
         }
         if local_x < glyph.x + glyph.w {
-            return glyph.end;
+            return base + glyph.end;
         }
     }
 
-    run.glyphs.iter().map(|g| g.end).max().unwrap_or(0)
+    base + run.glyphs.iter().map(|g| g.end).max().unwrap_or(0)
 }
 
 fn caret_local_rect(blk: &BlockLayout, offset: usize) -> (f32, f32, f32) {
@@ -626,23 +1192,23 @@ fn caret_local_rect(blk: &BlockLayout, offset: usize) -> (f32, f32, f32) {
     let visual_lines = collect_visual_lines(blk);
     let target_idx = find_visual_line_for_offset(&visual_lines, offset);
     let run = &runs[target_idx.min(runs.len() - 1)];
+    let base = blk.line_byte_starts.get(run.line_i).copied().unwrap_or(0);
 
     if run.glyphs.is_empty() {
         return (0.0, run.line_top, run.line_height);
     }
 
+    let local_off = offset.saturating_sub(base);
     for glyph in run.glyphs {
-        if offset <= glyph.start {
+        if local_off <= glyph.start {
             return (glyph.x, run.line_top, run.line_height);
         }
-        if offset < glyph.end {
-            // Inside a multi-byte cluster / ligature: interpolate linearly across glyph width.
+        if local_off < glyph.end {
             let span = (glyph.end - glyph.start).max(1) as f32;
-            let frac = (offset - glyph.start) as f32 / span;
+            let frac = (local_off - glyph.start) as f32 / span;
             return (glyph.x + glyph.w * frac, run.line_top, run.line_height);
         }
-        if offset == glyph.end {
-            // Continue checking only if another glyph starts at `offset` on the same run.
+        if local_off == glyph.end {
             return (glyph.x + glyph.w, run.line_top, run.line_height);
         }
     }
@@ -651,45 +1217,65 @@ fn caret_local_rect(blk: &BlockLayout, offset: usize) -> (f32, f32, f32) {
     (end_x, run.line_top, run.line_height)
 }
 
-fn collect_block_range_rects(
-    blk: &BlockLayout,
-    column_x: f32,
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn collect_buffer_range_rects(
+    buffer: &Buffer,
+    line_byte_starts: &[usize],
+    text_len: usize,
+    line_height_fallback: f32,
+    origin_x: f32,
+    origin_y: f32,
     start: usize,
     end: usize,
     extends_to_next_block: bool,
     out: &mut Vec<RectF>,
 ) {
-    if blk.text_len == 0 {
+    if text_len == 0 {
         if extends_to_next_block {
             out.push(RectF {
-                x: column_x,
-                y: blk.text_y,
+                x: origin_x,
+                y: origin_y,
                 width: 8.0,
-                height: blk.metrics.line_height,
+                height: line_height_fallback,
             });
         }
         return;
     }
 
-    let runs: Vec<_> = blk.buffer.layout_runs().collect();
+    let runs: Vec<_> = buffer.layout_runs().collect();
     let run_count = runs.len();
 
     for (idx, run) in runs.iter().enumerate() {
+        let base = line_byte_starts.get(run.line_i).copied().unwrap_or(0);
+        if run.glyphs.is_empty() {
+            if start <= base && base < end {
+                out.push(RectF {
+                    x: origin_x,
+                    y: origin_y + run.line_top,
+                    width: 7.0,
+                    height: run.line_height,
+                });
+            }
+            continue;
+        }
+
         let mut min_x = f32::INFINITY;
         let mut max_x = f32::NEG_INFINITY;
 
         for glyph in run.glyphs {
-            if glyph.end <= start || glyph.start >= end {
+            let g_start = base + glyph.start;
+            let g_end = base + glyph.end;
+            if g_end <= start || g_start >= end {
                 continue;
             }
-            let glyph_len = (glyph.end - glyph.start).max(1) as f32;
-            let gx0 = if start > glyph.start {
-                glyph.x + glyph.w * ((start - glyph.start) as f32 / glyph_len)
+            let glyph_len = (g_end - g_start).max(1) as f32;
+            let gx0 = if start > g_start {
+                glyph.x + glyph.w * ((start - g_start) as f32 / glyph_len)
             } else {
                 glyph.x
             };
-            let gx1 = if end < glyph.end {
-                glyph.x + glyph.w * ((end - glyph.start) as f32 / glyph_len)
+            let gx1 = if end < g_end {
+                glyph.x + glyph.w * ((end - g_start) as f32 / glyph_len)
             } else {
                 glyph.x + glyph.w
             };
@@ -706,11 +1292,33 @@ fn collect_block_range_rects(
             };
             let width = (max_x - min_x + trailing_pad).max(3.0);
             out.push(RectF {
-                x: column_x + min_x,
-                y: blk.text_y + run.line_top,
+                x: origin_x + min_x,
+                y: origin_y + run.line_top,
                 width,
                 height: run.line_height,
             });
         }
     }
+}
+
+fn collect_block_range_rects(
+    blk: &BlockLayout,
+    origin_x: f32,
+    start: usize,
+    end: usize,
+    extends_to_next_block: bool,
+    out: &mut Vec<RectF>,
+) {
+    collect_buffer_range_rects(
+        &blk.buffer,
+        &blk.line_byte_starts,
+        blk.text_len,
+        blk.metrics.line_height,
+        origin_x,
+        blk.text_y,
+        start,
+        end,
+        extends_to_next_block,
+        out,
+    );
 }

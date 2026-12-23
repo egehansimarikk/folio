@@ -67,6 +67,7 @@ impl UndoHistory {
         {
             top.patch.new_blocks = patch.new_blocks;
             top.patch.after_sel = patch.after_sel;
+            top.patch.after_cell = patch.after_cell;
             top.kind = kind;
             top.timestamp = now;
             return;
@@ -87,20 +88,38 @@ impl UndoHistory {
 
     /// Undoes the latest edit group and returns the restored selection.
     pub fn undo(&mut self, doc: &mut Document) -> Option<Selection> {
-        let mut entry = self.undo_stack.pop()?;
-        entry.sealed = true;
-        let sel = entry.patch.apply_backward(doc);
-        self.redo_stack.push(entry);
-        Some(sel)
+        self.undo_with_cell(doc).map(|(sel, _)| sel)
     }
 
     /// Redoes the latest undone edit group and returns the restored selection.
     pub fn redo(&mut self, doc: &mut Document) -> Option<Selection> {
+        self.redo_with_cell(doc).map(|(sel, _)| sel)
+    }
+
+    /// Undoes the latest edit group and returns both the restored selection and optional table cell.
+    pub fn undo_with_cell(
+        &mut self,
+        doc: &mut Document,
+    ) -> Option<(Selection, Option<(usize, usize)>)> {
+        let mut entry = self.undo_stack.pop()?;
+        entry.sealed = true;
+        let sel = entry.patch.apply_backward(doc);
+        let cell = entry.patch.before_cell;
+        self.redo_stack.push(entry);
+        Some((sel, cell))
+    }
+
+    /// Redoes the latest undone edit group and returns both the restored selection and optional table cell.
+    pub fn redo_with_cell(
+        &mut self,
+        doc: &mut Document,
+    ) -> Option<(Selection, Option<(usize, usize)>)> {
         let mut entry = self.redo_stack.pop()?;
         entry.sealed = true;
         let sel = entry.patch.apply_forward(doc);
+        let cell = entry.patch.after_cell;
         self.undo_stack.push(entry);
-        Some(sel)
+        Some((sel, cell))
     }
 }
 
@@ -120,7 +139,7 @@ fn can_coalesce(prev: &HistoryEntry, next: &BlockPatch, next_kind: EditKind, now
     {
         return false;
     }
-    if prev.patch.after_sel != next.before_sel {
+    if prev.patch.after_sel != next.before_sel || prev.patch.after_cell != next.before_cell {
         return false;
     }
 

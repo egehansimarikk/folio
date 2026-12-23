@@ -1,17 +1,4 @@
-import { Theme, FolderRow, NoteRow, MoveTargetRow } from "theme.slint";
-import {
-    SidebarIcon,
-    ComposeIcon,
-    PinIcon,
-    TrashIcon,
-    RestoreIcon,
-    MoveFolderIcon,
-    SortIcon,
-    SunIcon,
-    MoonIcon,
-    IconButton,
-    IconSlot,
-} from "icons.slint";
+import { Theme, FolderRow, NoteRow, MoveTargetRow, FormattingState } from "theme.slint";
 import { Sidebar } from "sidebar.slint";
 import { NoteListPane } from "note_list.slint";
 import { EditorPane } from "editor.slint";
@@ -21,16 +8,23 @@ import {
     MoveFolderDialog,
     SortMenuOverlay,
 } from "dialogs.slint";
+import {
+    FormatPopover,
+    ListPopover,
+    BlocksPopover,
+    TablePopover,
+    LinkPopover,
+} from "popovers.slint";
 
-export { Theme, FolderRow, NoteRow, MoveTargetRow }
+export { Theme, FolderRow, NoteRow, MoveTargetRow, FormattingState }
 
 export component MainWindow inherits Window {
     title: "Folio";
     icon: @image-url("../assets/folio-128.png");
     min-width: 820px;
     min-height: 540px;
-    preferred-width: 1180px;
-    preferred-height: 760px;
+    preferred-width: 1200px;
+    preferred-height: 780px;
     background: Theme.bg-editor;
 
     animate background { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
@@ -54,12 +48,33 @@ export component MainWindow inherits Window {
     in property <bool> note-transitioning: false;
     in property <bool> selected-note-pinned: false;
     in property <bool> selected-note-deleted: false;
+    in property <bool> canvas-focused: false;
+    in property <bool> over-table-divider: false;
     in property <string> editor-meta-timestamp: "";
     in property <string> editor-folder-name: "";
     in property <string> editor-save-status: "";
     in-out property <bool> show-word-count: true;
     in property <int> editor-word-count: 0;
     in property <int> editor-char-count: 0;
+
+    in property <FormattingState> formatting: {
+        block-style: "body",
+        list-type: "",
+        is-blockquote: false,
+        is-code-block: false,
+        is-table: false,
+        table-rows: 0,
+        table-cols: 0,
+        bold: false,
+        italic: false,
+        underline: false,
+        strikethrough: false,
+        code: false,
+        highlight: "",
+        has-link: false,
+        link-url: "",
+    };
+    in-out property <bool> auto-sort-checked: false;
 
     in property <image> canvas-image;
     in property <length> canvas-scroll-y: 0px;
@@ -69,12 +84,29 @@ export component MainWindow inherits Window {
     out property <length> canvas-height: editor-pane.canvas-height;
 
     private property <bool> shift-held: false;
-    private property <length> toolbar-left-width: root.sidebar-collapsed ? 158px : 232px;
+    private property <bool> ctrl-held: false;
+    private property <length> sidebar-width: root.sidebar-collapsed ? 0px : 232px;
 
-    animate toolbar-left-width { duration: 240ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+    animate sidebar-width { duration: 240ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
 
     // Transient error toast
     in property <string> toast-message: "";
+
+    // Phase 2B Floating Popovers & In-Note Find Bar state
+    in-out property <bool> format-popover-open: false;
+    in-out property <bool> list-popover-open: false;
+    in-out property <bool> blocks-popover-open: false;
+    in-out property <bool> table-popover-open: false;
+    in-out property <bool> link-popover-open: false;
+    in-out property <string> link-dialog-url: "";
+    in-out property <string> link-dialog-label: "";
+    in property <bool> link-dialog-editing: false;
+
+    in-out property <bool> find-bar-open: false;
+    in-out property <string> find-query: "";
+    in-out property <string> replace-query: "";
+    in property <string> find-match-label: "";
+    in-out property <bool> find-replace-expanded: false;
 
     // Overlays & modals state
     in-out property <bool> sort-menu-open: false;
@@ -111,10 +143,45 @@ export component MainWindow inherits Window {
     callback request-permanent-delete-selected();
     callback request-empty-trash();
 
+    // Phase 2B Formatting, List, Blocks, Link, Find & Table callbacks
+    callback set-block-style(string);
+    callback toggle-mark(string);
+    callback set-highlight(string);
+    callback open-link-popover();
+    callback apply-link(string, string);
+    callback remove-link();
+    callback open-external-url(string);
+
+    callback toggle-list(string);
+    callback indent-list(int);
+    callback toggle-auto-sort-checked();
+
+    callback toggle-code-block();
+    callback toggle-blockquote();
+    callback insert-divider();
+
+    callback table-button-clicked();
+    callback table-add-row-above();
+    callback table-add-row-below();
+    callback table-remove-row();
+    callback table-add-col-left();
+    callback table-add-col-right();
+    callback table-remove-col();
+    callback table-delete();
+
+    callback open-find-bar();
+    callback close-find-bar();
+    callback find-query-changed(string);
+    callback find-next();
+    callback find-prev();
+    callback replace-current(string);
+    callback replace-all(string);
+
     // Rich-text canvas callbacks
     callback canvas-resized(length, length);
     callback canvas-focus-changed(bool);
-    callback canvas-pointer-down(length, length, bool);
+    callback canvas-pointer-down(length, length, bool, bool);
+    callback canvas-pointer-hover(length, length);
     callback canvas-pointer-move(length, length);
     callback canvas-pointer-up();
     callback canvas-scroll(length);
@@ -144,15 +211,37 @@ export component MainWindow inherits Window {
         note-list.focus-search();
     }
 
+    public function focus-find-bar() {
+        editor-pane.focus-find-input();
+    }
+
     public function focus-folder-dialog-input() {
         folder-dialog.focus-input();
+    }
+
+    public function focus-link-dialog-input() {
+        link-popover.focus-url();
+    }
+
+    function close-all-popovers() {
+        root.format-popover-open = false;
+        root.list-popover-open = false;
+        root.blocks-popover-open = false;
+        root.table-popover-open = false;
+        root.sort-menu-open = false;
     }
 
     root-keys := FocusScope {
         key-pressed(event) => {
             root.shift-held = event.modifiers.shift;
+            root.ctrl-held = event.modifiers.control;
 
             if event.text == Key.Escape {
+                if root.link-popover-open {
+                    root.link-popover-open = false;
+                    editor-pane.focus-canvas();
+                    return accept;
+                }
                 if root.folder-dialog-open {
                     root.cancel-folder-dialog();
                     return accept;
@@ -165,23 +254,42 @@ export component MainWindow inherits Window {
                     root.close-move-note-dialog();
                     return accept;
                 }
-                if root.sort-menu-open {
-                    root.sort-menu-open = false;
+                if root.format-popover-open || root.list-popover-open || root.blocks-popover-open
+                    || root.table-popover-open || root.sort-menu-open
+                {
+                    root.close-all-popovers();
+                    return accept;
+                }
+                if root.find-bar-open {
+                    root.close-find-bar();
                     return accept;
                 }
             }
 
+            // Turkish AltGr sends Ctrl+Alt on Linux — never bind Ctrl+Alt shortcuts.
             if event.modifiers.control && !event.modifiers.alt {
-                if event.text == "n" && !event.modifiers.shift {
+                if !event.modifiers.shift && (event.text == "n" || event.text == "N") {
                     root.create-note();
                     return accept;
                 }
-                if (event.text == "N" || (event.text == "n" && event.modifiers.shift)) {
+                if event.modifiers.shift && (event.text == "n" || event.text == "N") {
                     root.open-new-folder-dialog("");
                     return accept;
                 }
-                if event.text == "f" && !event.modifiers.shift {
+                // Ctrl+Shift+F always focuses global Note List search
+                if event.modifiers.shift && (event.text == "f" || event.text == "F") {
+                    root.close-all-popovers();
                     note-list.focus-search();
+                    return accept;
+                }
+                // Ctrl+F opens in-note Find & Replace when editor (or Find bar) is active; else global search
+                if !event.modifiers.shift && (event.text == "f" || event.text == "F") {
+                    root.close-all-popovers();
+                    if root.has-selected-note && (root.canvas-focused || root.find-bar-open) {
+                        root.open-find-bar();
+                    } else {
+                        note-list.focus-search();
+                    }
                     return accept;
                 }
                 if event.text == "\\" {
@@ -194,446 +302,152 @@ export component MainWindow inherits Window {
 
         key-released(event) => {
             root.shift-held = event.modifiers.shift;
+            root.ctrl-held = event.modifiers.control;
             reject
         }
 
-        VerticalLayout {
+        // Seamless Full-Height 3-Pane Workspace (No boxy top bar or hard chrome dividers)
+        HorizontalLayout {
             spacing: 0px;
 
-            // Unified Apple-Notes-style Top Toolbar aligned to the 3-pane grid
-            Rectangle {
-                height: 48px;
-                background: Theme.bg-toolbar;
+            Sidebar {
+                collapsed: root.sidebar-collapsed;
+                active-nav: root.active-nav;
+                all-count: root.all-count;
+                pinned-count: root.pinned-count;
+                deleted-count: root.deleted-count;
+                folders: root.folders;
 
-                animate background { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
-
-                VerticalLayout {
-                    HorizontalLayout {
-                        vertical-stretch: 1;
-                        spacing: 0px;
-                        alignment: stretch;
-
-                        // Left cluster aligned with Sidebar width (232px expanded)
-                        Rectangle {
-                            width: root.toolbar-left-width;
-                            background: transparent;
-
-                            HorizontalLayout {
-                                padding-left: 12px;
-                                padding-right: 10px;
-                                spacing: 8px;
-                                alignment: start;
-
-                                VerticalLayout {
-                                    alignment: center;
-                                    IconButton {
-                                        active: !root.sidebar-collapsed;
-                                        clicked => { root.toggle-sidebar(); }
-
-                                        SidebarIcon {
-                                            size: 16px;
-                                            icon-color: Theme.text-secondary;
-                                        }
-                                    }
-                                }
-
-                                VerticalLayout {
-                                    alignment: center;
-                                    Rectangle {
-                                        height: 30px;
-                                        border-radius: Theme.radius-sm;
-                                        background: new-btn-ta.pressed ? Theme.accent-hover
-                                                  : new-btn-ta.has-hover ? Theme.accent-hover
-                                                  : Theme.accent;
-                                        transform-scale: new-btn-ta.pressed ? 0.95 : (new-btn-ta.has-hover ? 1.02 : 1.0);
-
-                                        animate background { duration: 170ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
-                                        animate transform-scale { duration: 130ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
-
-                                        new-btn-ta := TouchArea {
-                                            mouse-cursor: pointer;
-                                            clicked => { root.create-note(); }
-                                        }
-
-                                        HorizontalLayout {
-                                            padding-left: 10px;
-                                            padding-right: 12px;
-                                            spacing: 6px;
-                                            alignment: center;
-
-                                            VerticalLayout {
-                                                alignment: center;
-                                                IconSlot {
-                                                    slot-width: 15px;
-                                                    slot-height: 15px;
-                                                    ComposeIcon {
-                                                        size: 14px;
-                                                        icon-color: Theme.accent-text;
-                                                    }
-                                                }
-                                            }
-
-                                            Text {
-                                                text: "New Note";
-                                                color: Theme.accent-text;
-                                                font-size: 12.5px;
-                                                font-weight: 600;
-                                                vertical-alignment: center;
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-
-                            // Subtle right divider aligned to sidebar split
-                            Rectangle {
-                                x: parent.width - 1px;
-                                y: 12px;
-                                width: 1px;
-                                height: parent.height - 24px;
-                                background: Theme.border-subtle;
-
-                                animate background { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
-                            }
-                        }
-
-                        // Center cluster aligned cleanly with NoteListPane width (304px)
-                        Rectangle {
-                            width: 304px;
-                            background: transparent;
-
-                            HorizontalLayout {
-                                padding-left: 14px;
-                                padding-right: 12px;
-                                spacing: 8px;
-                                alignment: space-between;
-
-                                HorizontalLayout {
-                                    spacing: 8px;
-                                    alignment: start;
-                                    horizontal-stretch: 1;
-
-                                    Text {
-                                        text: root.collection-title;
-                                        color: Theme.text-primary;
-                                        font-size: 14.5px;
-                                        font-weight: 700;
-                                        vertical-alignment: center;
-                                        overflow: elide;
-
-                                        animate color { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
-                                    }
-
-                                    VerticalLayout {
-                                        alignment: center;
-                                        Rectangle {
-                                            height: 20px;
-                                            border-radius: 10px;
-                                            background: Theme.bg-input;
-
-                                            animate background { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
-
-                                            HorizontalLayout {
-                                                padding-left: 8px;
-                                                padding-right: 8px;
-                                                alignment: center;
-                                                Text {
-                                                    text: root.collection-note-count;
-                                                    color: Theme.text-secondary;
-                                                    font-size: 11px;
-                                                    font-weight: 600;
-                                                    vertical-alignment: center;
-
-                                                    animate color { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-
-                                if root.active-nav != "deleted": VerticalLayout {
-                                    alignment: center;
-                                    Rectangle {
-                                        height: 28px;
-                                        border-radius: Theme.radius-sm;
-                                        background: sort-ta.pressed ? Theme.bg-selected-nav
-                                                  : root.sort-menu-open ? Theme.bg-selected-nav
-                                                  : sort-ta.has-hover ? Theme.bg-hover
-                                                  : transparent;
-                                        transform-scale: sort-ta.pressed ? 0.95 : 1.0;
-
-                                        animate background { duration: 170ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
-                                        animate transform-scale { duration: 120ms; easing: ease-out; }
-
-                                        sort-ta := TouchArea {
-                                            mouse-cursor: pointer;
-                                            clicked => { root.sort-menu-open = !root.sort-menu-open; }
-                                        }
-
-                                        HorizontalLayout {
-                                            padding-left: 8px;
-                                            padding-right: 9px;
-                                            spacing: 5px;
-                                            alignment: center;
-
-                                            VerticalLayout {
-                                                alignment: center;
-                                                IconSlot {
-                                                    slot-width: 14px;
-                                                    slot-height: 14px;
-                                                    SortIcon {
-                                                        size: 14px;
-                                                        icon-color: Theme.text-secondary;
-                                                    }
-                                                }
-                                            }
-
-                                            Text {
-                                                text: root.sort-order-label;
-                                                color: Theme.text-secondary;
-                                                font-size: 12px;
-                                                font-weight: 500;
-                                                vertical-alignment: center;
-
-                                                animate color { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-
-                            // Subtle right divider aligned to note-list / editor split
-                            Rectangle {
-                                x: parent.width - 1px;
-                                y: 12px;
-                                width: 1px;
-                                height: parent.height - 24px;
-                                background: Theme.border-subtle;
-
-                                animate background { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
-                            }
-                        }
-
-                        // Right cluster: active note controls + word count toggle + theme toggle
-                        HorizontalLayout {
-                            horizontal-stretch: 1;
-                            padding-left: 12px;
-                            padding-right: 12px;
-                            spacing: 4px;
-                            alignment: end;
-
-                            if root.has-selected-note && !root.selected-note-deleted: HorizontalLayout {
-                                spacing: 4px;
-
-                                VerticalLayout {
-                                    alignment: center;
-                                    IconButton {
-                                        active: root.selected-note-pinned;
-                                        clicked => { root.toggle-pin-selected(); }
-                                        PinIcon {
-                                            size: 15px;
-                                            filled: root.selected-note-pinned;
-                                            icon-color: root.selected-note-pinned ? Theme.accent : Theme.text-secondary;
-                                        }
-                                    }
-                                }
-
-                                VerticalLayout {
-                                    alignment: center;
-                                    IconButton {
-                                        clicked => { root.open-move-note-dialog(); }
-                                        MoveFolderIcon {
-                                            size: 15px;
-                                            icon-color: Theme.text-secondary;
-                                        }
-                                    }
-                                }
-
-                                VerticalLayout {
-                                    alignment: center;
-                                    IconButton {
-                                        danger: true;
-                                        clicked => { root.delete-selected-note(); }
-                                        TrashIcon {
-                                            size: 15px;
-                                            icon-color: Theme.text-secondary;
-                                        }
-                                    }
-                                }
-                            }
-
-                            if root.has-selected-note && root.selected-note-deleted: HorizontalLayout {
-                                spacing: 4px;
-
-                                VerticalLayout {
-                                    alignment: center;
-                                    IconButton {
-                                        clicked => { root.restore-selected-note(); }
-                                        RestoreIcon {
-                                            size: 15px;
-                                            icon-color: Theme.accent;
-                                        }
-                                    }
-                                }
-
-                                VerticalLayout {
-                                    alignment: center;
-                                    IconButton {
-                                        danger: true;
-                                        clicked => { root.request-permanent-delete-selected(); }
-                                        TrashIcon {
-                                            size: 15px;
-                                            icon-color: Theme.danger;
-                                        }
-                                    }
-                                }
-                            }
-
-                            // Subtle vertical separator
-                            VerticalLayout {
-                                alignment: center;
-                                padding-left: 4px;
-                                padding-right: 4px;
-                                Rectangle {
-                                    width: 1px;
-                                    height: 18px;
-                                    background: Theme.border;
-
-                                    animate background { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
-                                }
-                            }
-
-                            // Word count visibility toggle
-                            VerticalLayout {
-                                alignment: center;
-                                Rectangle {
-                                    height: 28px;
-                                    border-radius: Theme.radius-sm;
-                                    background: wc-ta.pressed ? Theme.bg-selected-nav
-                                              : root.show-word-count ? Theme.bg-selected-nav
-                                              : wc-ta.has-hover ? Theme.bg-hover
-                                              : transparent;
-                                    transform-scale: wc-ta.pressed ? 0.92 : 1.0;
-
-                                    animate background { duration: 170ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
-                                    animate transform-scale { duration: 120ms; easing: ease-out; }
-
-                                    wc-ta := TouchArea {
-                                        mouse-cursor: pointer;
-                                        clicked => { root.toggle-word-count(); }
-                                    }
-
-                                    HorizontalLayout {
-                                        padding-left: 8px;
-                                        padding-right: 8px;
-                                        alignment: center;
-                                        Text {
-                                            text: "Aa";
-                                            color: root.show-word-count ? Theme.accent : Theme.text-secondary;
-                                            font-size: 12px;
-                                            font-weight: 700;
-                                            vertical-alignment: center;
-
-                                            animate color { duration: 200ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
-                                        }
-                                    }
-                                }
-                            }
-
-                            // Adaptive Light / Dark toggle
-                            VerticalLayout {
-                                alignment: center;
-                                IconButton {
-                                    clicked => { root.toggle-theme(); }
-
-                                    if Theme.dark: SunIcon {
-                                        size: 16px;
-                                        icon-color: Theme.accent;
-                                    }
-                                    if !Theme.dark: MoonIcon {
-                                        size: 15px;
-                                        icon-color: Theme.text-secondary;
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    Rectangle {
-                        height: 1px;
-                        background: Theme.border;
-
-                        animate background { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
-                    }
-                }
+                toggle-sidebar => { root.toggle-sidebar(); }
+                select-all => { root.select-all-notes(); }
+                select-pinned => { root.select-pinned-notes(); }
+                select-deleted => { root.select-recently-deleted(); }
+                select-folder(id) => { root.select-folder(id); }
+                request-new-folder(parent-id) => { root.open-new-folder-dialog(parent-id); }
+                request-rename-folder(id, name) => { root.open-rename-folder-dialog(id, name); }
+                request-delete-folder(id, name) => { root.open-delete-folder-dialog(id, name); }
             }
 
-            // 3-Pane Workspace
-            HorizontalLayout {
-                vertical-stretch: 1;
-                spacing: 0px;
+            note-list := NoteListPane {
+                search-query <=> root.search-query;
+                notes: root.notes;
+                in-recently-deleted: root.active-nav == "deleted";
+                collection-title: root.collection-title;
+                collection-note-count: root.collection-note-count;
+                sidebar-collapsed: root.sidebar-collapsed;
+                sort-menu-open: root.sort-menu-open;
 
-                Sidebar {
-                    collapsed: root.sidebar-collapsed;
-                    active-nav: root.active-nav;
-                    all-count: root.all-count;
-                    pinned-count: root.pinned-count;
-                    deleted-count: root.deleted-count;
-                    folders: root.folders;
+                toggle-sidebar => { root.toggle-sidebar(); }
+                toggle-sort-menu => {
+                    let next = !root.sort-menu-open;
+                    root.close-all-popovers();
+                    root.sort-menu-open = next;
+                }
+                search-changed(q) => { root.search-changed(q); }
+                select-note(id) => { root.select-note(id); }
+                create-note => { root.create-note(); }
+                request-empty-trash => { root.request-empty-trash(); }
+            }
 
-                    select-all => { root.select-all-notes(); }
-                    select-pinned => { root.select-pinned-notes(); }
-                    select-deleted => { root.select-recently-deleted(); }
-                    select-folder(id) => { root.select-folder(id); }
-                    request-new-folder(parent-id) => { root.open-new-folder-dialog(parent-id); }
-                    request-rename-folder(id, name) => { root.open-rename-folder-dialog(id, name); }
-                    request-delete-folder(id, name) => { root.open-delete-folder-dialog(id, name); }
+            editor-pane := EditorPane {
+                horizontal-stretch: 1;
+                has-note: root.has-selected-note;
+                note-transitioning: root.note-transitioning;
+                is-pinned: root.selected-note-pinned;
+                is-deleted: root.selected-note-deleted;
+                shift-held: root.shift-held;
+                ctrl-held: root.ctrl-held;
+                over-table-divider: root.over-table-divider;
+                fmt: root.formatting;
+
+                format-popover-open: root.format-popover-open;
+                list-popover-open: root.list-popover-open;
+                blocks-popover-open: root.blocks-popover-open;
+                table-popover-open: root.table-popover-open;
+                find-bar-open: root.find-bar-open;
+                find-query <=> root.find-query;
+                replace-query <=> root.replace-query;
+                find-match-label: root.find-match-label;
+                find-replace-expanded <=> root.find-replace-expanded;
+
+                meta-timestamp: root.editor-meta-timestamp;
+                folder-name: root.editor-folder-name;
+                save-status: root.editor-save-status;
+                show-word-count: root.show-word-count;
+                word-count: root.editor-word-count;
+                char-count: root.editor-char-count;
+
+                canvas-image: root.canvas-image;
+                canvas-scroll-y: root.canvas-scroll-y;
+                canvas-content-height: root.canvas-content-height;
+                canvas-viewport-height: root.canvas-viewport-height;
+
+                toggle-format-popover => {
+                    let next = !root.format-popover-open;
+                    root.close-all-popovers();
+                    root.format-popover-open = next;
+                }
+                toggle-list-popover => {
+                    let next = !root.list-popover-open;
+                    root.close-all-popovers();
+                    root.list-popover-open = next;
+                }
+                table-button-clicked => {
+                    let was-open = root.table-popover-open;
+                    root.close-all-popovers();
+                    if was-open {
+                        root.table-popover-open = false;
+                    } else {
+                        root.table-button-clicked();
+                    }
+                }
+                toggle-blocks-popover => {
+                    let next = !root.blocks-popover-open;
+                    root.close-all-popovers();
+                    root.blocks-popover-open = next;
+                }
+                toggle-find-bar => {
+                    root.close-all-popovers();
+                    if root.find-bar-open {
+                        root.close-find-bar();
+                    } else {
+                        root.open-find-bar();
+                    }
                 }
 
-                note-list := NoteListPane {
-                    search-query <=> root.search-query;
-                    notes: root.notes;
-                    in-recently-deleted: root.active-nav == "deleted";
-                    collection-title: root.collection-title;
+                toggle-pin => { root.toggle-pin-selected(); }
+                request-move-folder => { root.open-move-note-dialog(); }
+                request-delete => { root.delete-selected-note(); }
+                request-restore => { root.restore-selected-note(); }
+                request-permanent-delete => { root.request-permanent-delete-selected(); }
+                toggle-theme => { root.toggle-theme(); }
 
-                    search-changed(q) => { root.search-changed(q); }
-                    select-note(id) => { root.select-note(id); }
-                    create-note => { root.create-note(); }
-                    request-empty-trash => { root.request-empty-trash(); }
+                open-url(u) => { root.open-external-url(u); }
+                open-link-popover => {
+                    root.close-all-popovers();
+                    root.open-link-popover();
                 }
+                remove-link => { root.remove-link(); }
 
-                editor-pane := EditorPane {
-                    horizontal-stretch: 1;
-                    has-note: root.has-selected-note;
-                    note-transitioning: root.note-transitioning;
-                    is-deleted: root.selected-note-deleted;
-                    shift-held: root.shift-held;
-                    meta-timestamp: root.editor-meta-timestamp;
-                    folder-name: root.editor-folder-name;
-                    save-status: root.editor-save-status;
-                    show-word-count: root.show-word-count;
-                    word-count: root.editor-word-count;
-                    char-count: root.editor-char-count;
+                find-query-changed(q) => { root.find-query-changed(q); }
+                find-next => { root.find-next(); }
+                find-prev => { root.find-prev(); }
+                replace-current(rep) => { root.replace-current(rep); }
+                replace-all(rep) => { root.replace-all(rep); }
+                close-find-bar => { root.close-find-bar(); }
 
-                    canvas-image: root.canvas-image;
-                    canvas-scroll-y: root.canvas-scroll-y;
-                    canvas-content-height: root.canvas-content-height;
-                    canvas-viewport-height: root.canvas-viewport-height;
+                canvas-resized(w, h) => { root.canvas-resized(w, h); }
+                canvas-focus-changed(f) => { root.canvas-focus-changed(f); }
+                canvas-pointer-down(x, y, s, c) => { root.canvas-pointer-down(x, y, s, c); }
+                canvas-pointer-hover(x, y) => { root.canvas-pointer-hover(x, y); }
+                canvas-pointer-move(x, y) => { root.canvas-pointer-move(x, y); }
+                canvas-pointer-up => { root.canvas-pointer-up(); }
+                canvas-scroll(dy) => { root.canvas-scroll(dy); }
+                canvas-set-scroll(y) => { root.canvas-set-scroll(y); }
+                canvas-key-pressed(t, c, s, a, m) => { root.canvas-key-pressed(t, c, s, a, m) }
 
-                    canvas-resized(w, h) => { root.canvas-resized(w, h); }
-                    canvas-focus-changed(f) => { root.canvas-focus-changed(f); }
-                    canvas-pointer-down(x, y, s) => { root.canvas-pointer-down(x, y, s); }
-                    canvas-pointer-move(x, y) => { root.canvas-pointer-move(x, y); }
-                    canvas-pointer-up => { root.canvas-pointer-up(); }
-                    canvas-scroll(dy) => { root.canvas-scroll(dy); }
-                    canvas-set-scroll(y) => { root.canvas-set-scroll(y); }
-                    canvas-key-pressed(t, c, s, a, m) => { root.canvas-key-pressed(t, c, s, a, m) }
-
-                    request-move-folder => { root.open-move-note-dialog(); }
-                    request-restore => { root.restore-selected-note(); }
-                    request-permanent-delete => { root.request-permanent-delete-selected(); }
-                    request-new-note => { root.create-note(); }
-                }
+                request-new-note => { root.create-note(); }
+                toggle-word-count => { root.toggle-word-count(); }
             }
         }
     }
@@ -678,20 +492,125 @@ export component MainWindow inherits Window {
         }
     }
 
-    // Sort menu popover (scale + fade in/out, anchored under note-list header right edge)
+    // Sort menu popover anchored cleanly below the Note List capsule
     SortMenuOverlay {
         open: root.sort-menu-open;
         width: root.width;
         height: root.height;
         sort-order-index: root.sort-order-index;
-        anchor-x: root.toolbar-left-width + 304px - 188px - 12px;
-        anchor-y: 46px;
+        anchor-x: root.sidebar-width + 304px - 188px - 12px;
+        anchor-y: 50px;
 
         select-sort(idx) => {
             root.sort-menu-open = false;
             root.select-sort-order(idx);
         }
         dismissed => { root.sort-menu-open = false; }
+    }
+
+    // Phase 2B Floating Popovers anchored cleanly beneath the Formatting Capsule
+    FormatPopover {
+        open: root.format-popover-open;
+        width: root.width;
+        height: root.height;
+        anchor-x: root.sidebar-width + 304px + 20px;
+        anchor-y: 54px;
+        fmt: root.formatting;
+
+        set-block-style(style) => {
+            root.set-block-style(style);
+            root.format-popover-open = false;
+        }
+        toggle-mark(mark) => { root.toggle-mark(mark); }
+        set-highlight(color) => { root.set-highlight(color); }
+        open-link-popover => {
+            root.format-popover-open = false;
+            root.open-link-popover();
+        }
+        dismissed => { root.format-popover-open = false; }
+    }
+
+    ListPopover {
+        open: root.list-popover-open;
+        width: root.width;
+        height: root.height;
+        anchor-x: root.sidebar-width + 304px + 60px;
+        anchor-y: 54px;
+        fmt: root.formatting;
+        auto-sort-checked: root.auto-sort-checked;
+
+        toggle-list(kind) => {
+            root.toggle-list(kind);
+            root.list-popover-open = false;
+        }
+        indent-list(delta) => { root.indent-list(delta); }
+        toggle-auto-sort-checked => { root.toggle-auto-sort-checked(); }
+        dismissed => { root.list-popover-open = false; }
+    }
+
+    TablePopover {
+        open: root.table-popover-open;
+        width: root.width;
+        height: root.height;
+        anchor-x: root.sidebar-width + 304px + 94px;
+        anchor-y: 54px;
+        table-rows: root.formatting.table-rows;
+        table-cols: root.formatting.table-cols;
+
+        add-row-above => { root.table-add-row-above(); root.table-popover-open = false; }
+        add-row-below => { root.table-add-row-below(); root.table-popover-open = false; }
+        remove-row => { root.table-remove-row(); root.table-popover-open = false; }
+        add-col-left => { root.table-add-col-left(); root.table-popover-open = false; }
+        add-col-right => { root.table-add-col-right(); root.table-popover-open = false; }
+        remove-col => { root.table-remove-col(); root.table-popover-open = false; }
+        delete-table => { root.table-delete(); root.table-popover-open = false; }
+        dismissed => { root.table-popover-open = false; }
+    }
+
+    BlocksPopover {
+        open: root.blocks-popover-open;
+        width: root.width;
+        height: root.height;
+        anchor-x: root.sidebar-width + 304px + 128px;
+        anchor-y: 54px;
+        fmt: root.formatting;
+
+        toggle-code-block => {
+            root.toggle-code-block();
+            root.blocks-popover-open = false;
+        }
+        toggle-blockquote => {
+            root.toggle-blockquote();
+            root.blocks-popover-open = false;
+        }
+        insert-divider => {
+            root.insert-divider();
+            root.blocks-popover-open = false;
+        }
+        dismissed => { root.blocks-popover-open = false; }
+    }
+
+    link-popover := LinkPopover {
+        open: root.link-popover-open;
+        width: root.width;
+        height: root.height;
+        url-value <=> root.link-dialog-url;
+        label-value <=> root.link-dialog-label;
+        editing-existing: root.link-dialog-editing;
+
+        apply-link(url, label) => {
+            root.apply-link(url, label);
+            root.link-popover-open = false;
+        }
+        remove-link => {
+            root.remove-link();
+            root.link-popover-open = false;
+        }
+        open-link(url) => { root.open-external-url(url); }
+        cancelled => {
+            root.link-popover-open = false;
+            editor-pane.focus-canvas();
+        }
     }
 
     // Folder create / rename modal (scale + fade in/out)

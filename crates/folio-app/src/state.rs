@@ -1,15 +1,17 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::process::{Command, Stdio};
 use std::rc::Rc;
 use std::str::FromStr;
 use std::time::{Duration, Instant};
 
 use chrono::{Local, Utc};
 use folio_core::{
-    AppConfig, CollectionFilter, Document, FolderId, FolderTreeItem, Note, NoteId, NoteSummary,
-    SidebarCounts, SortOrder, classify_note_group, format_note_timestamp,
+    ActiveFormatting, AppConfig, CollectionFilter, Document, FolderId, FolderTreeItem,
+    HighlightColor, ListType, MarkFlags, Note, NoteId, NoteSummary, SidebarCounts, SortOrder,
+    TextStyle, classify_note_group, format_note_timestamp, ops::normalize_link_url,
 };
-use folio_editor::{EditorKey, KeyModifiers, RichEditor};
+use folio_editor::{EditorKey, EditorOutcome, KeyModifiers, RichEditor};
 use slint::{
     ComponentHandle, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, Timer, TimerMode,
     VecModel, Weak, platform::Key,
@@ -17,7 +19,7 @@ use slint::{
 
 use crate::clipboard::ClipboardBridge;
 use crate::worker::{SelectionUpdate, StorageWorker, ViewSnapshot, WorkerCommand, WorkerEvent};
-use crate::{FolderRow, MainWindow, MoveTargetRow, NoteRow, Theme};
+use crate::{FolderRow, FormattingState, MainWindow, MoveTargetRow, NoteRow, Theme};
 
 const AUTOSAVE_DEBOUNCE_MS: u64 = 350;
 const SEARCH_DEBOUNCE_MS: u64 = 40;
@@ -97,6 +99,7 @@ impl AppController {
         }))
     }
 
+    #[allow(clippy::too_many_lines)]
     pub fn bind_ui_callbacks(controller: &Rc<RefCell<Self>>, ui: &MainWindow) {
         {
             let ctrl = Rc::clone(controller);
@@ -200,6 +203,217 @@ impl AppController {
             });
         }
 
+        // Phase 2B Formatting, List, Structured Block, Link, Table & Find callbacks
+        {
+            let ctrl = Rc::clone(controller);
+            ui.on_set_block_style(move |style_str| {
+                if let Some(style) = parse_text_style(style_str.as_str()) {
+                    AppController::run_editor_cmd(&ctrl, true, |ed| {
+                        ed.set_block_style(style, Instant::now())
+                    });
+                }
+            });
+        }
+        {
+            let ctrl = Rc::clone(controller);
+            ui.on_toggle_mark(move |mark_str| {
+                if let Some(mark) = parse_mark_flag(mark_str.as_str()) {
+                    AppController::run_editor_cmd(&ctrl, true, |ed| {
+                        ed.toggle_mark(mark, Instant::now())
+                    });
+                }
+            });
+        }
+        {
+            let ctrl = Rc::clone(controller);
+            ui.on_set_highlight(move |color_str| {
+                let color = parse_highlight_color(color_str.as_str());
+                AppController::run_editor_cmd(&ctrl, true, |ed| {
+                    ed.set_highlight(color, Instant::now())
+                });
+            });
+        }
+        {
+            let ctrl = Rc::clone(controller);
+            ui.on_open_link_popover(move || {
+                ctrl.borrow_mut().open_link_popover();
+            });
+        }
+        {
+            let ctrl = Rc::clone(controller);
+            ui.on_apply_link(move |url, label| {
+                AppController::apply_link(&ctrl, url.as_str(), label.as_str());
+            });
+        }
+        {
+            let ctrl = Rc::clone(controller);
+            ui.on_remove_link(move || {
+                AppController::run_editor_cmd(&ctrl, true, |ed| {
+                    ed.set_link(None, None, Instant::now())
+                });
+            });
+        }
+        {
+            let ctrl = Rc::clone(controller);
+            ui.on_open_external_url(move |url| {
+                AppController::open_external_url(&ctrl, url.as_str());
+            });
+        }
+        {
+            let ctrl = Rc::clone(controller);
+            ui.on_toggle_list(move |kind_str| {
+                if let Some(list_type) = parse_list_type(kind_str.as_str()) {
+                    AppController::run_editor_cmd(&ctrl, true, |ed| {
+                        ed.toggle_list(list_type, Instant::now())
+                    });
+                }
+            });
+        }
+        {
+            let ctrl = Rc::clone(controller);
+            ui.on_indent_list(move |delta| {
+                let step = if delta >= 0 { 1 } else { -1 };
+                AppController::run_editor_cmd(&ctrl, true, |ed| {
+                    ed.indent_list(step, Instant::now())
+                });
+            });
+        }
+        {
+            let ctrl = Rc::clone(controller);
+            ui.on_toggle_auto_sort_checked(move || {
+                AppController::toggle_auto_sort_checked(&ctrl);
+            });
+        }
+        {
+            let ctrl = Rc::clone(controller);
+            ui.on_toggle_code_block(move || {
+                AppController::run_editor_cmd(&ctrl, true, |ed| {
+                    ed.toggle_code_block(None, Instant::now())
+                });
+            });
+        }
+        {
+            let ctrl = Rc::clone(controller);
+            ui.on_toggle_blockquote(move || {
+                AppController::run_editor_cmd(&ctrl, true, |ed| {
+                    ed.toggle_blockquote(Instant::now())
+                });
+            });
+        }
+        {
+            let ctrl = Rc::clone(controller);
+            ui.on_insert_divider(move || {
+                AppController::run_editor_cmd(&ctrl, true, |ed| ed.insert_divider(Instant::now()));
+            });
+        }
+        {
+            let ctrl = Rc::clone(controller);
+            ui.on_table_button_clicked(move || {
+                AppController::on_table_button_clicked(&ctrl);
+            });
+        }
+        {
+            let ctrl = Rc::clone(controller);
+            ui.on_table_add_row_above(move || {
+                AppController::run_editor_cmd(&ctrl, true, |ed| {
+                    ed.table_add_row_above(Instant::now())
+                });
+            });
+        }
+        {
+            let ctrl = Rc::clone(controller);
+            ui.on_table_add_row_below(move || {
+                AppController::run_editor_cmd(&ctrl, true, |ed| {
+                    ed.table_add_row_below(Instant::now())
+                });
+            });
+        }
+        {
+            let ctrl = Rc::clone(controller);
+            ui.on_table_remove_row(move || {
+                AppController::run_editor_cmd(&ctrl, true, |ed| {
+                    ed.table_remove_row(Instant::now())
+                });
+            });
+        }
+        {
+            let ctrl = Rc::clone(controller);
+            ui.on_table_add_col_left(move || {
+                AppController::run_editor_cmd(&ctrl, true, |ed| {
+                    ed.table_add_col_left(Instant::now())
+                });
+            });
+        }
+        {
+            let ctrl = Rc::clone(controller);
+            ui.on_table_add_col_right(move || {
+                AppController::run_editor_cmd(&ctrl, true, |ed| {
+                    ed.table_add_col_right(Instant::now())
+                });
+            });
+        }
+        {
+            let ctrl = Rc::clone(controller);
+            ui.on_table_remove_col(move || {
+                AppController::run_editor_cmd(&ctrl, true, |ed| {
+                    ed.table_remove_col(Instant::now())
+                });
+            });
+        }
+        {
+            let ctrl = Rc::clone(controller);
+            ui.on_table_delete(move || {
+                AppController::run_editor_cmd(&ctrl, true, |ed| ed.table_delete(Instant::now()));
+            });
+        }
+        {
+            let ctrl = Rc::clone(controller);
+            ui.on_open_find_bar(move || {
+                ctrl.borrow_mut().open_find_bar();
+            });
+        }
+        {
+            let ctrl = Rc::clone(controller);
+            ui.on_close_find_bar(move || {
+                ctrl.borrow_mut().close_find_bar();
+            });
+        }
+        {
+            let ctrl = Rc::clone(controller);
+            ui.on_find_query_changed(move |query| {
+                ctrl.borrow_mut().on_find_query_changed(query.as_str());
+            });
+        }
+        {
+            let ctrl = Rc::clone(controller);
+            ui.on_find_next(move || {
+                ctrl.borrow_mut().on_find_next();
+            });
+        }
+        {
+            let ctrl = Rc::clone(controller);
+            ui.on_find_prev(move || {
+                ctrl.borrow_mut().on_find_prev();
+            });
+        }
+        {
+            let ctrl = Rc::clone(controller);
+            ui.on_replace_current(move |replacement| {
+                AppController::run_editor_cmd(&ctrl, false, |ed| {
+                    ed.replace_current(replacement.as_str(), Instant::now())
+                });
+            });
+        }
+        {
+            let ctrl = Rc::clone(controller);
+            ui.on_replace_all(move |replacement| {
+                AppController::run_editor_cmd(&ctrl, false, |ed| {
+                    let (outcome, _count) = ed.replace_all(replacement.as_str(), Instant::now());
+                    outcome
+                });
+            });
+        }
+
         // Rich-text canvas callbacks
         {
             let ctrl = Rc::clone(controller);
@@ -215,8 +429,14 @@ impl AppController {
         }
         {
             let ctrl = Rc::clone(controller);
-            ui.on_canvas_pointer_down(move |x, y, shift| {
-                AppController::on_canvas_pointer_down(&ctrl, x, y, shift);
+            ui.on_canvas_pointer_down(move |x, y, shift, ctrl_held| {
+                AppController::on_canvas_pointer_down(&ctrl, x, y, shift, ctrl_held);
+            });
+        }
+        {
+            let ctrl = Rc::clone(controller);
+            ui.on_canvas_pointer_hover(move |x, y| {
+                ctrl.borrow_mut().on_canvas_pointer_hover(x, y);
             });
         }
         {
@@ -228,7 +448,7 @@ impl AppController {
         {
             let ctrl = Rc::clone(controller);
             ui.on_canvas_pointer_up(move || {
-                ctrl.borrow_mut().editor.pointer_up();
+                AppController::on_canvas_pointer_up(&ctrl);
             });
         }
         {
@@ -460,6 +680,251 @@ impl AppController {
     }
 
     // -------------------------------------------------------------------------
+    // Phase 2B Formatting, Links, Tables & In-Note Find Bridge
+    // -------------------------------------------------------------------------
+
+    fn run_editor_cmd<F>(
+        controller: &Rc<RefCell<Self>>,
+        refocus_canvas: bool,
+        f: F,
+    ) -> EditorOutcome
+    where
+        F: FnOnce(&mut RichEditor) -> EditorOutcome,
+    {
+        let outcome = {
+            let mut state = controller.borrow_mut();
+            if state.selected_note.is_none() {
+                return EditorOutcome::default();
+            }
+            f(&mut state.editor)
+        };
+        Self::finish_editor_outcome(controller, &outcome, refocus_canvas);
+        outcome
+    }
+
+    fn finish_editor_outcome(
+        controller: &Rc<RefCell<Self>>,
+        outcome: &EditorOutcome,
+        refocus_canvas: bool,
+    ) {
+        {
+            let mut state = controller.borrow_mut();
+            if outcome.needs_render || outcome.scroll_changed {
+                state.render_canvas(false);
+            }
+            if outcome.formatting_changed || outcome.doc_changed {
+                state.sync_formatting_ui();
+            }
+            if outcome.doc_changed {
+                state.sync_find_status_ui();
+            }
+            if let Some(ui) = state.ui_weak.upgrade() {
+                ui.set_over_table_divider(state.editor.over_table_divider());
+                if refocus_canvas && !outcome.request_open_link {
+                    ui.invoke_focus_editor_canvas();
+                }
+            }
+            if outcome.consumed && state.editor_focused && !state.editor.is_read_only() {
+                Self::restart_caret_blink_locked(controller, &mut state);
+            }
+        }
+
+        if outcome.doc_changed {
+            Self::on_editor_document_mutated(controller);
+        }
+        if outcome.request_open_link {
+            controller.borrow_mut().open_link_popover();
+        }
+        if let Some(ref url) = outcome.open_url {
+            Self::open_external_url(controller, url);
+        }
+    }
+
+    fn open_link_popover(&mut self) {
+        if self.selected_note.is_none() || self.editor.is_read_only() {
+            return;
+        }
+        let (url, label) = self.editor.active_link_info();
+        if let Some(ui) = self.ui_weak.upgrade() {
+            ui.set_link_dialog_editing(!url.is_empty());
+            ui.set_link_dialog_url(url.into());
+            ui.set_link_dialog_label(label.into());
+            ui.set_link_popover_open(true);
+            ui.invoke_focus_link_dialog_input();
+        }
+    }
+
+    fn apply_link(controller: &Rc<RefCell<Self>>, raw_url: &str, raw_label: &str) {
+        let trimmed_url = raw_url.trim();
+        if trimmed_url.is_empty() {
+            Self::run_editor_cmd(controller, true, |ed| {
+                ed.set_link(None, None, Instant::now())
+            });
+            return;
+        }
+        let Some(safe_url) = normalize_link_url(trimmed_url) else {
+            Self::show_toast(
+                controller,
+                "Please enter a valid http://, https://, or mailto: URL.".to_string(),
+            );
+            return;
+        };
+        let label = raw_label.trim();
+        let display = (!label.is_empty()).then_some(label);
+        Self::run_editor_cmd(controller, true, |ed| {
+            ed.set_link(Some(&safe_url), display, Instant::now())
+        });
+    }
+
+    fn open_external_url(controller: &Rc<RefCell<Self>>, raw_url: &str) {
+        let Some(safe_url) = normalize_link_url(raw_url) else {
+            Self::show_toast(
+                controller,
+                "Blocked unsafe or invalid link URL.".to_string(),
+            );
+            return;
+        };
+        if let Err(err) = Command::new("xdg-open")
+            .arg(&safe_url)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+        {
+            Self::show_toast(
+                controller,
+                format!("Could not open link via xdg-open: {err}"),
+            );
+        }
+    }
+
+    fn toggle_auto_sort_checked(controller: &Rc<RefCell<Self>>) {
+        let outcome = {
+            let mut state = controller.borrow_mut();
+            let next = !state.config.auto_sort_checked;
+            state.config.auto_sort_checked = next;
+            if let Some(ui) = state.ui_weak.upgrade() {
+                ui.set_auto_sort_checked(next);
+            }
+            state.save_config();
+            state.editor.set_auto_sort_checked(next, Instant::now())
+        };
+        Self::finish_editor_outcome(controller, &outcome, false);
+    }
+
+    fn on_table_button_clicked(controller: &Rc<RefCell<Self>>) {
+        let inside_table = {
+            let state = controller.borrow();
+            if state.selected_note.is_none() || state.editor.is_read_only() {
+                return;
+            }
+            state.editor.active_table_info().is_some()
+        };
+
+        if inside_table {
+            let state = controller.borrow();
+            state.sync_formatting_ui();
+            if let Some(ui) = state.ui_weak.upgrade() {
+                ui.set_table_popover_open(true);
+            }
+        } else {
+            Self::run_editor_cmd(controller, true, |ed| {
+                ed.insert_table(2, 2, Instant::now())
+            });
+        }
+    }
+
+    fn open_find_bar(&mut self) {
+        if self.selected_note.is_none() {
+            return;
+        }
+        if let Some(selected) = self.editor.selected_single_line_text() {
+            let outcome = self.editor.set_find_query(&selected);
+            if let Some(ui) = self.ui_weak.upgrade() {
+                ui.set_find_query(selected.into());
+            }
+            if outcome.needs_render || outcome.scroll_changed {
+                self.render_canvas(false);
+            }
+        } else if !self.editor.find_query().is_empty() {
+            let existing = self.editor.find_query().to_string();
+            let outcome = self.editor.set_find_query(&existing);
+            if outcome.needs_render || outcome.scroll_changed {
+                self.render_canvas(false);
+            }
+        }
+
+        if let Some(ui) = self.ui_weak.upgrade() {
+            ui.set_find_bar_open(true);
+            if self.editor.is_read_only() {
+                ui.set_find_replace_expanded(false);
+            }
+            self.sync_find_status_ui();
+            ui.invoke_focus_find_bar();
+        }
+    }
+
+    fn close_find_bar(&mut self) {
+        let outcome = self.editor.clear_find();
+        if let Some(ui) = self.ui_weak.upgrade() {
+            ui.set_find_bar_open(false);
+            ui.set_find_match_label(SharedString::new());
+            ui.invoke_focus_editor_canvas();
+        }
+        if outcome.needs_render {
+            self.render_canvas(false);
+        }
+    }
+
+    fn on_find_query_changed(&mut self, query: &str) {
+        let outcome = self.editor.set_find_query(query);
+        self.sync_find_status_ui();
+        if outcome.needs_render || outcome.scroll_changed {
+            self.render_canvas(false);
+        }
+    }
+
+    fn on_find_next(&mut self) {
+        let outcome = self.editor.find_next();
+        self.sync_find_status_ui();
+        if outcome.needs_render || outcome.scroll_changed {
+            self.render_canvas(false);
+        }
+    }
+
+    fn on_find_prev(&mut self) {
+        let outcome = self.editor.find_prev();
+        self.sync_find_status_ui();
+        if outcome.needs_render || outcome.scroll_changed {
+            self.render_canvas(false);
+        }
+    }
+
+    fn sync_formatting_ui(&self) {
+        let Some(ui) = self.ui_weak.upgrade() else {
+            return;
+        };
+        let fmt = self.editor.active_formatting();
+        let (table_rows, table_cols) = self
+            .editor
+            .active_table_info()
+            .map_or((0, 0), |(_, _, rows, cols)| (rows as i32, cols as i32));
+        ui.set_formatting(formatting_to_slint(&fmt, table_rows, table_cols));
+    }
+
+    fn sync_find_status_ui(&self) {
+        let Some(ui) = self.ui_weak.upgrade() else {
+            return;
+        };
+        if self.editor.find_query().is_empty() {
+            ui.set_find_match_label(SharedString::new());
+        } else {
+            let (cur, total) = self.editor.find_status();
+            ui.set_find_match_label(format!("{cur} / {total}").into());
+        }
+    }
+
+    // -------------------------------------------------------------------------
     // Rich-Text Canvas Bridge
     // -------------------------------------------------------------------------
 
@@ -479,6 +944,9 @@ impl AppController {
     fn on_canvas_focus_changed(controller: &Rc<RefCell<Self>>, focused: bool) {
         let mut state = controller.borrow_mut();
         state.editor_focused = focused;
+        if let Some(ui) = state.ui_weak.upgrade() {
+            ui.set_canvas_focused(focused);
+        }
         if state.editor.set_focused(focused) {
             state.render_canvas(false);
         }
@@ -506,25 +974,57 @@ impl AppController {
         );
     }
 
-    fn on_canvas_pointer_down(controller: &Rc<RefCell<Self>>, x: f32, y: f32, shift: bool) {
-        let mut state = controller.borrow_mut();
-        if state.selected_note.is_none() {
+    fn on_canvas_pointer_down(
+        controller: &Rc<RefCell<Self>>,
+        x: f32,
+        y: f32,
+        shift: bool,
+        ctrl: bool,
+    ) {
+        let outcome = {
+            let mut state = controller.borrow_mut();
+            if state.selected_note.is_none() {
+                return;
+            }
+            state
+                .editor
+                .pointer_down_with_mods(x, y, shift, ctrl, Instant::now())
+        };
+        Self::finish_editor_outcome(controller, &outcome, false);
+    }
+
+    fn on_canvas_pointer_hover(&mut self, x: f32, y: f32) {
+        if self.selected_note.is_none() {
             return;
         }
-        let outcome = state.editor.pointer_down(x, y, shift, Instant::now());
-        if outcome.needs_render {
-            state.render_canvas(false);
+        let outcome = self.editor.pointer_hover(x, y);
+        if let Some(ui) = self.ui_weak.upgrade() {
+            ui.set_over_table_divider(self.editor.over_table_divider());
         }
-        if state.editor_focused && !state.editor.is_read_only() {
-            Self::restart_caret_blink_locked(controller, &mut state);
+        if outcome.needs_render {
+            self.render_canvas(false);
         }
     }
 
     fn on_canvas_pointer_move(&mut self, x: f32, y: f32) {
         let outcome = self.editor.pointer_move(x, y);
+        if let Some(ui) = self.ui_weak.upgrade() {
+            ui.set_over_table_divider(self.editor.over_table_divider());
+        }
         if outcome.needs_render || outcome.scroll_changed {
             self.render_canvas(false);
         }
+        if outcome.formatting_changed {
+            self.sync_formatting_ui();
+        }
+    }
+
+    fn on_canvas_pointer_up(controller: &Rc<RefCell<Self>>) {
+        let outcome = {
+            let mut state = controller.borrow_mut();
+            state.editor.pointer_up_with_time(Instant::now())
+        };
+        Self::finish_editor_outcome(controller, &outcome, false);
     }
 
     fn on_canvas_scroll(&mut self, delta_y: f32) {
@@ -548,7 +1048,7 @@ impl AppController {
             return false;
         };
 
-        let (outcome, should_schedule_autosave) = {
+        let outcome = {
             let mut state = controller.borrow_mut();
             if state.selected_note.is_none() {
                 return false;
@@ -569,21 +1069,10 @@ impl AppController {
                 clipboard.set_text(clip_text);
             }
 
-            if outcome.needs_render || outcome.scroll_changed {
-                state.render_canvas(false);
-            }
-
-            if outcome.consumed && state.editor_focused && !state.editor.is_read_only() {
-                Self::restart_caret_blink_locked(controller, &mut state);
-            }
-
-            (outcome.clone(), outcome.doc_changed)
+            outcome
         };
 
-        if should_schedule_autosave {
-            Self::on_editor_document_mutated(controller);
-        }
-
+        Self::finish_editor_outcome(controller, &outcome, false);
         outcome.consumed
     }
 
@@ -682,7 +1171,11 @@ impl AppController {
             ui.set_sort_order_index(self.config.sort_order.as_index());
             ui.set_sort_order_label(self.config.sort_order.label().into());
             ui.set_show_word_count(self.config.show_word_count);
+            ui.set_auto_sort_checked(self.config.auto_sort_checked);
         }
+        let _ = self
+            .editor
+            .set_auto_sort_checked(self.config.auto_sort_checked, Instant::now());
         if self.editor.set_dark_mode(dark) && self.selected_note.is_some() {
             self.render_canvas(true);
         }
@@ -1246,6 +1739,15 @@ impl AppController {
             return;
         };
 
+        if switching_note || self.selected_note.is_none() {
+            ui.set_format_popover_open(false);
+            ui.set_list_popover_open(false);
+            ui.set_blocks_popover_open(false);
+            ui.set_table_popover_open(false);
+            ui.set_link_popover_open(false);
+            ui.set_over_table_divider(false);
+        }
+
         if let Some(ref note) = self.selected_note {
             let doc = note.document.clone().unwrap_or_default();
             let read_only = note.deleted_at.is_some() || note.is_locked;
@@ -1265,6 +1767,10 @@ impl AppController {
                 );
             }
 
+            if read_only {
+                ui.set_find_replace_expanded(false);
+            }
+
             ui.set_has_selected_note(true);
             ui.set_selected_note_pinned(note.is_pinned);
             ui.set_selected_note_deleted(note.deleted_at.is_some());
@@ -1278,6 +1784,8 @@ impl AppController {
             });
             self.sync_editor_folder_label();
             self.sync_note_list_model();
+            self.sync_formatting_ui();
+            self.sync_find_status_ui();
             self.render_canvas(true);
 
             if focus_canvas {
@@ -1287,6 +1795,9 @@ impl AppController {
             self.caret_blink_timer.stop();
             self.note_transition_timer.stop();
             ui.set_note_transitioning(false);
+            ui.set_find_bar_open(false);
+            ui.set_find_match_label(SharedString::new());
+            let _ = self.editor.clear_find();
             self.editor.load_document(Document::empty(), true);
             ui.set_has_selected_note(false);
             ui.set_selected_note_pinned(false);
@@ -1296,6 +1807,7 @@ impl AppController {
             ui.set_editor_word_count(0);
             ui.set_editor_char_count(0);
             ui.set_editor_save_status(SharedString::new());
+            self.sync_formatting_ui();
             self.sync_note_list_model();
         }
     }
@@ -1316,6 +1828,99 @@ impl AppController {
             .and_then(|fid| folder_names.get(&fid).copied())
             .unwrap_or("");
         ui.set_editor_folder_name(label.into());
+    }
+}
+
+fn formatting_to_slint(
+    fmt: &ActiveFormatting,
+    table_rows: i32,
+    table_cols: i32,
+) -> FormattingState {
+    let block_style = match fmt.block_style {
+        Some(TextStyle::Title) => "title",
+        Some(TextStyle::Heading) => "heading",
+        Some(TextStyle::Subheading) => "subheading",
+        Some(TextStyle::Body) => "body",
+        Some(TextStyle::Monospaced) => "monospaced",
+        None => "",
+    };
+    let list_type = match fmt.list_type {
+        Some(ListType::Checklist) => "checklist",
+        Some(ListType::Bulleted) => "bulleted",
+        Some(ListType::Dashed) => "dashed",
+        Some(ListType::Numbered) => "numbered",
+        None => "",
+    };
+    let highlight = match fmt.highlight {
+        Some(HighlightColor::Yellow) => "yellow",
+        Some(HighlightColor::Green) => "green",
+        Some(HighlightColor::Blue) => "blue",
+        Some(HighlightColor::Pink) => "pink",
+        Some(HighlightColor::Purple) => "purple",
+        Some(HighlightColor::Orange) => "orange",
+        None => "",
+    };
+
+    FormattingState {
+        block_style: block_style.into(),
+        list_type: list_type.into(),
+        is_blockquote: fmt.is_blockquote,
+        is_code_block: fmt.is_code_block,
+        is_table: fmt.is_table,
+        table_rows,
+        table_cols,
+        bold: fmt.marks.contains(MarkFlags::BOLD),
+        italic: fmt.marks.contains(MarkFlags::ITALIC),
+        underline: fmt.marks.contains(MarkFlags::UNDERLINE),
+        strikethrough: fmt.marks.contains(MarkFlags::STRIKETHROUGH),
+        code: fmt.marks.contains(MarkFlags::CODE),
+        highlight: highlight.into(),
+        has_link: fmt.link.is_some(),
+        link_url: fmt.link.as_deref().unwrap_or("").into(),
+    }
+}
+
+fn parse_text_style(raw: &str) -> Option<TextStyle> {
+    match raw {
+        "title" => Some(TextStyle::Title),
+        "heading" => Some(TextStyle::Heading),
+        "subheading" => Some(TextStyle::Subheading),
+        "body" => Some(TextStyle::Body),
+        "monospaced" => Some(TextStyle::Monospaced),
+        _ => None,
+    }
+}
+
+fn parse_mark_flag(raw: &str) -> Option<MarkFlags> {
+    match raw {
+        "bold" => Some(MarkFlags::BOLD),
+        "italic" => Some(MarkFlags::ITALIC),
+        "underline" => Some(MarkFlags::UNDERLINE),
+        "strikethrough" => Some(MarkFlags::STRIKETHROUGH),
+        "code" => Some(MarkFlags::CODE),
+        _ => None,
+    }
+}
+
+fn parse_highlight_color(raw: &str) -> Option<HighlightColor> {
+    match raw {
+        "yellow" => Some(HighlightColor::Yellow),
+        "green" => Some(HighlightColor::Green),
+        "blue" => Some(HighlightColor::Blue),
+        "pink" => Some(HighlightColor::Pink),
+        "purple" => Some(HighlightColor::Purple),
+        "orange" => Some(HighlightColor::Orange),
+        _ => None,
+    }
+}
+
+fn parse_list_type(raw: &str) -> Option<ListType> {
+    match raw {
+        "checklist" => Some(ListType::Checklist),
+        "bulleted" => Some(ListType::Bulleted),
+        "dashed" => Some(ListType::Dashed),
+        "numbered" => Some(ListType::Numbered),
+        _ => None,
     }
 }
 
