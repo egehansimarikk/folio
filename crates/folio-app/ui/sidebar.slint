@@ -8,6 +8,7 @@ import {
     PlusIcon,
     EditIcon,
     IconButton,
+    IconSlot,
 } from "icons.slint";
 
 component NavItem inherits Rectangle {
@@ -19,11 +20,14 @@ component NavItem inherits Rectangle {
 
     height: 34px;
     border-radius: Theme.radius-md;
-    background: selected ? Theme.bg-selected-nav
+    background: ta.pressed ? Theme.bg-selected-nav
+              : selected ? Theme.bg-selected-nav
               : ta.has-hover ? Theme.bg-hover
               : transparent;
+    transform-scale: ta.pressed ? 0.985 : 1.0;
 
-    animate background { duration: 110ms; easing: ease-out; }
+    animate background { duration: 190ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+    animate transform-scale { duration: 120ms; easing: ease-out; }
 
     ta := TouchArea {
         mouse-cursor: pointer;
@@ -36,10 +40,13 @@ component NavItem inherits Rectangle {
         spacing: 9px;
         alignment: stretch;
 
-        Rectangle {
-            width: 18px;
-            height: parent.height;
-            @children
+        VerticalLayout {
+            alignment: center;
+            IconSlot {
+                slot-width: 18px;
+                slot-height: 18px;
+                @children
+            }
         }
 
         Text {
@@ -50,6 +57,8 @@ component NavItem inherits Rectangle {
             vertical-alignment: center;
             overflow: elide;
             horizontal-stretch: 1;
+
+            animate color { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
         }
 
         Text {
@@ -58,6 +67,8 @@ component NavItem inherits Rectangle {
             font-size: 12px;
             font-weight: 500;
             vertical-alignment: center;
+
+            animate color { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
         }
     }
 }
@@ -82,13 +93,18 @@ export component Sidebar inherits Rectangle {
     clip: true;
     background: Theme.bg-sidebar;
 
-    animate width { duration: 160ms; easing: ease-out; }
+    animate width { duration: 240ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+    animate background { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
 
     HorizontalLayout {
-        x: 0px;
+        x: collapsed ? -18px : 0px;
         y: 0px;
         width: 232px;
         height: root.height;
+        opacity: collapsed ? 0.0 : 1.0;
+
+        animate x { duration: 240ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+        animate opacity { duration: 190ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
 
         VerticalLayout {
             horizontal-stretch: 1;
@@ -106,7 +122,7 @@ export component Sidebar inherits Rectangle {
                 clicked => { root.select-all(); }
 
                 AllNotesIcon {
-                    size: 15px;
+                    size: 16px;
                     icon-color: root.active-nav == "all" ? Theme.accent : Theme.text-secondary;
                 }
             }
@@ -118,7 +134,7 @@ export component Sidebar inherits Rectangle {
                 clicked => { root.select-pinned(); }
 
                 PinIcon {
-                    size: 15px;
+                    size: 16px;
                     filled: root.active-nav == "pinned";
                     icon-color: root.active-nav == "pinned" ? Theme.accent : Theme.text-secondary;
                 }
@@ -131,7 +147,7 @@ export component Sidebar inherits Rectangle {
                 clicked => { root.select-deleted(); }
 
                 TrashIcon {
-                    size: 15px;
+                    size: 16px;
                     icon-color: root.active-nav == "deleted" ? Theme.danger : Theme.text-secondary;
                 }
             }
@@ -152,15 +168,20 @@ export component Sidebar inherits Rectangle {
                     font-weight: 700;
                     letter-spacing: 0.7px;
                     vertical-alignment: center;
+
+                    animate color { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
                 }
 
-                IconButton {
-                    btn-size: 24px;
-                    clicked => { root.request-new-folder(""); }
+                VerticalLayout {
+                    alignment: center;
+                    IconButton {
+                        btn-size: 24px;
+                        clicked => { root.request-new-folder(""); }
 
-                    PlusIcon {
-                        size: 14px;
-                        icon-color: Theme.text-secondary;
+                        PlusIcon {
+                            size: 14px;
+                            icon-color: Theme.text-secondary;
+                        }
                     }
                 }
             }
@@ -177,6 +198,8 @@ export component Sidebar inherits Rectangle {
                         color: Theme.text-tertiary;
                         font-size: 12px;
                         wrap: word-wrap;
+
+                        animate color { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
                     }
                 }
             }
@@ -191,11 +214,14 @@ export component Sidebar inherits Rectangle {
                     for folder in root.folders: folder-row := Rectangle {
                         height: 32px;
                         border-radius: Theme.radius-md;
-                        background: folder.selected ? Theme.bg-selected-nav
+                        background: row-ta.pressed ? Theme.bg-selected-nav
+                                  : folder.selected ? Theme.bg-selected-nav
                                   : row-ta.has-hover ? Theme.bg-hover
                                   : transparent;
+                        transform-scale: row-ta.pressed ? 0.985 : 1.0;
 
-                        animate background { duration: 110ms; easing: ease-out; }
+                        animate background { duration: 190ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+                        animate transform-scale { duration: 120ms; easing: ease-out; }
 
                         row-ta := TouchArea {
                             mouse-cursor: pointer;
@@ -208,12 +234,15 @@ export component Sidebar inherits Rectangle {
                             spacing: 7px;
                             alignment: stretch;
 
-                            Rectangle {
-                                width: 16px;
-                                height: parent.height;
-                                FolderIcon {
-                                    size: 15px;
-                                    icon-color: folder.selected ? Theme.accent : Theme.text-secondary;
+                            VerticalLayout {
+                                alignment: center;
+                                IconSlot {
+                                    slot-width: 16px;
+                                    slot-height: 16px;
+                                    FolderIcon {
+                                        size: 15px;
+                                        icon-color: folder.selected ? Theme.accent : Theme.text-secondary;
+                                    }
                                 }
                             }
 
@@ -225,6 +254,8 @@ export component Sidebar inherits Rectangle {
                                 vertical-alignment: center;
                                 overflow: elide;
                                 horizontal-stretch: 1;
+
+                                animate color { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
                             }
 
                             if !(row-ta.has-hover || folder.selected): Text {
@@ -232,29 +263,40 @@ export component Sidebar inherits Rectangle {
                                 color: Theme.text-tertiary;
                                 font-size: 11.5px;
                                 vertical-alignment: center;
+
+                                animate color { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
                             }
 
                             if row-ta.has-hover || folder.selected: HorizontalLayout {
                                 spacing: 2px;
                                 alignment: end;
 
-                                IconButton {
-                                    btn-size: 22px;
-                                    clicked => { root.request-new-folder(folder.id); }
-                                    PlusIcon { size: 12px; icon-color: Theme.text-secondary; }
+                                VerticalLayout {
+                                    alignment: center;
+                                    IconButton {
+                                        btn-size: 22px;
+                                        clicked => { root.request-new-folder(folder.id); }
+                                        PlusIcon { size: 12px; icon-color: Theme.text-secondary; }
+                                    }
                                 }
 
-                                IconButton {
-                                    btn-size: 22px;
-                                    clicked => { root.request-rename-folder(folder.id, folder.name); }
-                                    EditIcon { size: 12px; icon-color: Theme.text-secondary; }
+                                VerticalLayout {
+                                    alignment: center;
+                                    IconButton {
+                                        btn-size: 22px;
+                                        clicked => { root.request-rename-folder(folder.id, folder.name); }
+                                        EditIcon { size: 12px; icon-color: Theme.text-secondary; }
+                                    }
                                 }
 
-                                IconButton {
-                                    btn-size: 22px;
-                                    danger: true;
-                                    clicked => { root.request-delete-folder(folder.id, folder.name); }
-                                    TrashIcon { size: 12px; icon-color: Theme.danger; }
+                                VerticalLayout {
+                                    alignment: center;
+                                    IconButton {
+                                        btn-size: 22px;
+                                        danger: true;
+                                        clicked => { root.request-delete-folder(folder.id, folder.name); }
+                                        TrashIcon { size: 12px; icon-color: Theme.danger; }
+                                    }
                                 }
                             }
                         }
@@ -266,6 +308,8 @@ export component Sidebar inherits Rectangle {
             Rectangle {
                 height: 1px;
                 background: Theme.border-subtle;
+
+                animate background { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
             }
 
             HorizontalLayout {
@@ -279,6 +323,8 @@ export component Sidebar inherits Rectangle {
                     color: Theme.text-tertiary;
                     font-size: 11px;
                     vertical-alignment: center;
+
+                    animate color { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
                 }
             }
         }
@@ -287,6 +333,8 @@ export component Sidebar inherits Rectangle {
         Rectangle {
             width: 1px;
             background: Theme.border;
+
+            animate background { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
         }
     }
 }

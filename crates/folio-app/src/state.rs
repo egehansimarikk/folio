@@ -65,6 +65,7 @@ pub struct AppController {
     search_timer: Timer,
     toast_timer: Timer,
     caret_blink_timer: Timer,
+    note_transition_timer: Timer,
     editor_focused: bool,
 }
 
@@ -91,6 +92,7 @@ impl AppController {
             search_timer: Timer::default(),
             toast_timer: Timer::default(),
             caret_blink_timer: Timer::default(),
+            note_transition_timer: Timer::default(),
             editor_focused: false,
         }))
     }
@@ -1235,6 +1237,10 @@ impl AppController {
     }
 
     fn set_selected_note_in_ui(&mut self, note: Option<Note>, focus_canvas: bool) {
+        let prev_id = self.selected_note.as_ref().map(|n| n.id);
+        let next_id = note.as_ref().map(|n| n.id);
+        let switching_note = next_id.is_some() && prev_id != next_id;
+
         self.selected_note = note;
         let Some(ui) = self.ui_weak.upgrade() else {
             return;
@@ -1244,6 +1250,20 @@ impl AppController {
             let doc = note.document.clone().unwrap_or_default();
             let read_only = note.deleted_at.is_some() || note.is_locked;
             self.editor.load_document(doc, read_only);
+
+            if switching_note {
+                ui.set_note_transitioning(true);
+                let weak = self.ui_weak.clone();
+                self.note_transition_timer.start(
+                    TimerMode::SingleShot,
+                    Duration::from_millis(18),
+                    move || {
+                        if let Some(win) = weak.upgrade() {
+                            win.set_note_transitioning(false);
+                        }
+                    },
+                );
+            }
 
             ui.set_has_selected_note(true);
             ui.set_selected_note_pinned(note.is_pinned);
@@ -1265,6 +1285,8 @@ impl AppController {
             }
         } else {
             self.caret_blink_timer.stop();
+            self.note_transition_timer.stop();
+            ui.set_note_transitioning(false);
             self.editor.load_document(Document::empty(), true);
             ui.set_has_selected_note(false);
             ui.set_selected_note_pinned(false);

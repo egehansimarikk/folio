@@ -1,8 +1,9 @@
 import { Theme } from "theme.slint";
-import { FolderIcon, RestoreIcon, TrashIcon, ComposeIcon } from "icons.slint";
+import { FolderIcon, RestoreIcon, TrashIcon, ComposeIcon, CheckIcon, IconSlot } from "icons.slint";
 
 export component EditorPane inherits Rectangle {
     in property <bool> has-note: false;
+    in property <bool> note-transitioning: false;
     in property <bool> is-deleted: false;
     in property <bool> shift-held: false;
     in property <string> meta-timestamp: "";
@@ -41,8 +42,20 @@ export component EditorPane inherits Rectangle {
 
     background: Theme.bg-editor;
 
-    // Empty state when no note is selected
-    if !root.has-note: Rectangle {
+    animate background { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+
+    // Empty state when no note is selected (smooth fade + gentle rise)
+    Rectangle {
+        visible: self.opacity > 0.01;
+        opacity: root.has-note ? 0.0 : 1.0;
+        y: root.has-note ? 10px : 0px;
+        width: root.width;
+        height: root.height;
+        background: transparent;
+
+        animate opacity { duration: 210ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+        animate y { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+
         VerticalLayout {
             alignment: center;
             spacing: 14px;
@@ -51,16 +64,25 @@ export component EditorPane inherits Rectangle {
             HorizontalLayout {
                 alignment: center;
                 Rectangle {
-                    width: 56px;
-                    height: 56px;
+                    width: 60px;
+                    height: 60px;
                     border-radius: 16px;
                     background: Theme.bg-toolbar;
                     border-width: 1px;
                     border-color: Theme.border;
 
-                    ComposeIcon {
-                        size: 26px;
-                        icon-color: Theme.accent;
+                    animate background { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+                    animate border-color { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+
+                    HorizontalLayout {
+                        alignment: center;
+                        VerticalLayout {
+                            alignment: center;
+                            ComposeIcon {
+                                size: 26px;
+                                icon-color: Theme.accent;
+                            }
+                        }
                     }
                 }
             }
@@ -71,6 +93,8 @@ export component EditorPane inherits Rectangle {
                 font-size: 18px;
                 font-weight: 600;
                 horizontal-alignment: center;
+
+                animate color { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
             }
 
             Text {
@@ -78,6 +102,8 @@ export component EditorPane inherits Rectangle {
                 color: Theme.text-secondary;
                 font-size: 13.5px;
                 horizontal-alignment: center;
+
+                animate color { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
             }
 
             HorizontalLayout {
@@ -87,9 +113,13 @@ export component EditorPane inherits Rectangle {
                 Rectangle {
                     height: 36px;
                     border-radius: Theme.radius-md;
-                    background: create-ta.has-hover ? Theme.accent-hover : Theme.accent;
+                    background: create-ta.pressed ? Theme.accent-hover
+                              : create-ta.has-hover ? Theme.accent-hover
+                              : Theme.accent;
+                    transform-scale: create-ta.pressed ? 0.95 : (create-ta.has-hover ? 1.02 : 1.0);
 
-                    animate background { duration: 110ms; easing: ease-out; }
+                    animate background { duration: 180ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+                    animate transform-scale { duration: 130ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
 
                     create-ta := TouchArea {
                         mouse-cursor: pointer;
@@ -97,8 +127,23 @@ export component EditorPane inherits Rectangle {
                     }
 
                     HorizontalLayout {
-                        padding-left: 18px;
+                        padding-left: 16px;
                         padding-right: 18px;
+                        spacing: 7px;
+                        alignment: center;
+
+                        VerticalLayout {
+                            alignment: center;
+                            IconSlot {
+                                slot-width: 15px;
+                                slot-height: 15px;
+                                ComposeIcon {
+                                    size: 14px;
+                                    icon-color: Theme.accent-text;
+                                }
+                            }
+                        }
+
                         Text {
                             text: "New Note";
                             color: Theme.accent-text;
@@ -115,6 +160,11 @@ export component EditorPane inherits Rectangle {
     // Active rich-text canvas workspace (visibility-driven so focus-canvas() can target canvas-focus)
     Rectangle {
         visible: root.has-note;
+        opacity: !root.has-note ? 0.0 : (root.note-transitioning ? 0.25 : 1.0);
+        y: root.note-transitioning ? 8px : 0px;
+
+        animate opacity { duration: 210ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+        animate y { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
 
         VerticalLayout {
             x: 0px;
@@ -127,6 +177,8 @@ export component EditorPane inherits Rectangle {
             if root.is-deleted: Rectangle {
                 height: 46px;
                 background: Theme.bg-banner;
+
+                animate background { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
 
                 HorizontalLayout {
                     padding-left: 20px;
@@ -142,70 +194,104 @@ export component EditorPane inherits Rectangle {
                         vertical-alignment: center;
                         overflow: elide;
                         horizontal-stretch: 1;
+
+                        animate color { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
                     }
 
                     HorizontalLayout {
                         spacing: 8px;
                         alignment: end;
 
-                        Rectangle {
-                            height: 28px;
-                            border-radius: Theme.radius-sm;
-                            background: restore-ta.has-hover ? Theme.accent-hover : Theme.accent;
+                        VerticalLayout {
+                            alignment: center;
+                            Rectangle {
+                                height: 28px;
+                                border-radius: Theme.radius-sm;
+                                background: restore-ta.pressed ? Theme.accent-hover
+                                          : restore-ta.has-hover ? Theme.accent-hover
+                                          : Theme.accent;
+                                transform-scale: restore-ta.pressed ? 0.95 : 1.0;
 
-                            restore-ta := TouchArea {
-                                mouse-cursor: pointer;
-                                clicked => { root.request-restore(); }
-                            }
+                                animate background { duration: 160ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+                                animate transform-scale { duration: 120ms; easing: ease-out; }
 
-                            HorizontalLayout {
-                                padding-left: 10px;
-                                padding-right: 10px;
-                                spacing: 6px;
-                                alignment: center;
-
-                                RestoreIcon {
-                                    size: 13px;
-                                    icon-color: Theme.accent-text;
+                                restore-ta := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.request-restore(); }
                                 }
-                                Text {
-                                    text: "Restore";
-                                    color: Theme.accent-text;
-                                    font-size: 12.5px;
-                                    font-weight: 600;
-                                    vertical-alignment: center;
+
+                                HorizontalLayout {
+                                    padding-left: 10px;
+                                    padding-right: 11px;
+                                    spacing: 6px;
+                                    alignment: center;
+
+                                    VerticalLayout {
+                                        alignment: center;
+                                        IconSlot {
+                                            slot-width: 14px;
+                                            slot-height: 14px;
+                                            RestoreIcon {
+                                                size: 13px;
+                                                icon-color: Theme.accent-text;
+                                            }
+                                        }
+                                    }
+                                    Text {
+                                        text: "Restore";
+                                        color: Theme.accent-text;
+                                        font-size: 12.5px;
+                                        font-weight: 600;
+                                        vertical-alignment: center;
+                                    }
                                 }
                             }
                         }
 
-                        Rectangle {
-                            height: 28px;
-                            border-radius: Theme.radius-sm;
-                            background: perm-ta.has-hover ? Theme.danger-bg : transparent;
-                            border-width: 1px;
-                            border-color: Theme.danger;
+                        VerticalLayout {
+                            alignment: center;
+                            Rectangle {
+                                height: 28px;
+                                border-radius: Theme.radius-sm;
+                                background: perm-ta.pressed ? Theme.danger-bg
+                                          : perm-ta.has-hover ? Theme.danger-bg
+                                          : transparent;
+                                border-width: 1px;
+                                border-color: Theme.danger;
+                                transform-scale: perm-ta.pressed ? 0.95 : 1.0;
 
-                            perm-ta := TouchArea {
-                                mouse-cursor: pointer;
-                                clicked => { root.request-permanent-delete(); }
-                            }
+                                animate background { duration: 160ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+                                animate transform-scale { duration: 120ms; easing: ease-out; }
 
-                            HorizontalLayout {
-                                padding-left: 10px;
-                                padding-right: 10px;
-                                spacing: 5px;
-                                alignment: center;
-
-                                TrashIcon {
-                                    size: 13px;
-                                    icon-color: Theme.danger;
+                                perm-ta := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.request-permanent-delete(); }
                                 }
-                                Text {
-                                    text: "Delete Forever";
-                                    color: Theme.danger;
-                                    font-size: 12.5px;
-                                    font-weight: 600;
-                                    vertical-alignment: center;
+
+                                HorizontalLayout {
+                                    padding-left: 10px;
+                                    padding-right: 11px;
+                                    spacing: 6px;
+                                    alignment: center;
+
+                                    VerticalLayout {
+                                        alignment: center;
+                                        IconSlot {
+                                            slot-width: 14px;
+                                            slot-height: 14px;
+                                            TrashIcon {
+                                                size: 13px;
+                                                icon-color: Theme.danger;
+                                            }
+                                        }
+                                    }
+                                    Text {
+                                        text: "Delete Forever";
+                                        color: Theme.danger;
+                                        font-size: 12.5px;
+                                        font-weight: 600;
+                                        vertical-alignment: center;
+                                    }
                                 }
                             }
                         }
@@ -215,11 +301,13 @@ export component EditorPane inherits Rectangle {
 
             // Subtle Apple-Notes-style metadata header strip
             Rectangle {
-                height: 36px;
+                height: 40px;
                 background: Theme.bg-editor;
 
+                animate background { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+
                 HorizontalLayout {
-                    padding-top: 8px;
+                    padding-top: 6px;
                     padding-left: 20px;
                     padding-right: 20px;
                     spacing: 10px;
@@ -230,45 +318,111 @@ export component EditorPane inherits Rectangle {
                         color: Theme.text-tertiary;
                         font-size: 12px;
                         vertical-alignment: center;
+
+                        animate color { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
                     }
 
-                    if !root.is-deleted: Rectangle {
-                        height: 22px;
-                        border-radius: 11px;
-                        background: folder-ta.has-hover ? Theme.bg-hover : Theme.bg-toolbar;
-                        border-width: 1px;
-                        border-color: Theme.border-subtle;
+                    if !root.is-deleted: VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            height: 22px;
+                            border-radius: 11px;
+                            background: folder-ta.pressed ? Theme.bg-selected-nav
+                                      : folder-ta.has-hover ? Theme.bg-hover
+                                      : Theme.bg-toolbar;
+                            border-width: 1px;
+                            border-color: folder-ta.has-hover ? Theme.border : Theme.border-subtle;
+                            transform-scale: folder-ta.pressed ? 0.95 : 1.0;
 
-                        folder-ta := TouchArea {
-                            mouse-cursor: pointer;
-                            clicked => { root.request-move-folder(); }
-                        }
+                            animate background { duration: 180ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+                            animate border-color { duration: 180ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+                            animate transform-scale { duration: 120ms; easing: ease-out; }
 
-                        HorizontalLayout {
-                            padding-left: 8px;
-                            padding-right: 9px;
-                            spacing: 5px;
-                            alignment: center;
-
-                            FolderIcon {
-                                size: 11px;
-                                icon-color: Theme.accent;
+                            folder-ta := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.request-move-folder(); }
                             }
-                            Text {
-                                text: root.folder-name != "" ? root.folder-name : "All Notes";
-                                color: Theme.text-secondary;
-                                font-size: 11.5px;
-                                font-weight: 500;
-                                vertical-alignment: center;
+
+                            HorizontalLayout {
+                                padding-left: 8px;
+                                padding-right: 9px;
+                                spacing: 5px;
+                                alignment: center;
+
+                                VerticalLayout {
+                                    alignment: center;
+                                    IconSlot {
+                                        slot-width: 12px;
+                                        slot-height: 12px;
+                                        FolderIcon {
+                                            size: 11px;
+                                            icon-color: Theme.accent;
+                                        }
+                                    }
+                                }
+                                Text {
+                                    text: root.folder-name != "" ? root.folder-name : "All Notes";
+                                    color: Theme.text-secondary;
+                                    font-size: 11.5px;
+                                    font-weight: 500;
+                                    vertical-alignment: center;
+
+                                    animate color { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+                                }
                             }
                         }
                     }
 
-                    if root.save-status != "": Text {
-                        text: "·  " + root.save-status;
-                        color: root.save-status == "Saving…" ? Theme.accent : Theme.text-tertiary;
-                        font-size: 11.5px;
-                        vertical-alignment: center;
+                    // Animated Saved / Saving status pill
+                    if root.save-status != "": VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            height: 20px;
+                            border-radius: 10px;
+                            background: root.save-status == "Saving…"
+                                ? Theme.bg-banner
+                                : Theme.bg-toolbar;
+                            border-width: 1px;
+                            border-color: root.save-status == "Saving…"
+                                ? Theme.accent
+                                : Theme.border-subtle;
+                            opacity: root.save-status == "Saving…" ? 1.0 : 0.85;
+                            transform-scale: root.save-status == "Saving…" ? 1.04 : 1.0;
+
+                            animate background { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+                            animate border-color { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+                            animate opacity { duration: 220ms; easing: ease-out; }
+                            animate transform-scale { duration: 180ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+
+                            HorizontalLayout {
+                                padding-left: 7px;
+                                padding-right: 8px;
+                                spacing: 4px;
+                                alignment: center;
+
+                                if root.save-status == "Saved": VerticalLayout {
+                                    alignment: center;
+                                    IconSlot {
+                                        slot-width: 11px;
+                                        slot-height: 11px;
+                                        CheckIcon {
+                                            size: 10px;
+                                            icon-color: Theme.success;
+                                        }
+                                    }
+                                }
+
+                                Text {
+                                    text: root.save-status;
+                                    color: root.save-status == "Saving…" ? Theme.accent : Theme.text-tertiary;
+                                    font-size: 11px;
+                                    font-weight: 500;
+                                    vertical-alignment: center;
+
+                                    animate color { duration: 200ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -278,6 +432,8 @@ export component EditorPane inherits Rectangle {
                 vertical-stretch: 1;
                 clip: true;
                 background: Theme.bg-editor;
+
+                animate background { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
 
                 changed width => { root.canvas-resized(self.width, self.height); }
                 changed height => { root.canvas-resized(self.width, self.height); }
@@ -380,8 +536,8 @@ export component EditorPane inherits Rectangle {
                                   : sb-ta.has-hover ? Theme.text-secondary
                                   : Theme.border;
 
-                        animate width { duration: 100ms; easing: ease-out; }
-                        animate background { duration: 100ms; easing: ease-out; }
+                        animate width { duration: 140ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+                        animate background { duration: 160ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
                     }
                 }
             }
@@ -391,10 +547,14 @@ export component EditorPane inherits Rectangle {
                 height: 30px;
                 background: Theme.bg-editor;
 
+                animate background { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+
                 VerticalLayout {
                     Rectangle {
                         height: 1px;
                         background: Theme.border-subtle;
+
+                        animate background { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
                     }
 
                     HorizontalLayout {
@@ -407,6 +567,8 @@ export component EditorPane inherits Rectangle {
                             color: Theme.text-tertiary;
                             font-size: 11px;
                             vertical-alignment: center;
+
+                            animate color { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
                         }
 
                         if root.show-word-count: Text {
@@ -416,6 +578,8 @@ export component EditorPane inherits Rectangle {
                             color: Theme.text-secondary;
                             font-size: 11.5px;
                             vertical-alignment: center;
+
+                            animate color { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
                         }
                     }
                 }

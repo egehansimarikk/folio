@@ -1,0 +1,12 @@
+[Desktop Entry]
+Name=Folio
+GenericName=Notes
+Comment=Fast, local-first rich text notes
+Exec=folio
+Icon=folio
+Terminal=false
+Type=Application
+Categories=Office;Utility;TextEditor;
+Keywords=notes;writing;rich-text;folio;
+StartupWMClass=folio
+StartupNotify=true

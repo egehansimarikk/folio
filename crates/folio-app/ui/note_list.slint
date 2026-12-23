@@ -1,6 +1,6 @@
 import { ListView } from "std-widgets.slint";
 import { Theme, NoteRow } from "theme.slint";
-import { SearchIcon, CloseIcon, PinIcon, FolderIcon, LockIcon, IconButton } from "icons.slint";
+import { SearchIcon, CloseIcon, PinIcon, FolderIcon, LockIcon, IconButton, IconSlot } from "icons.slint";
 
 export component NoteListPane inherits Rectangle {
     in-out property <string> search-query: "";
@@ -20,6 +20,8 @@ export component NoteListPane inherits Rectangle {
     width: 304px;
     background: Theme.bg-list;
 
+    animate background { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+
     HorizontalLayout {
         VerticalLayout {
             horizontal-stretch: 1;
@@ -29,6 +31,8 @@ export component NoteListPane inherits Rectangle {
             Rectangle {
                 height: 52px;
                 background: Theme.bg-list;
+
+                animate background { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
 
                 HorizontalLayout {
                     padding-left: 12px;
@@ -43,17 +47,24 @@ export component NoteListPane inherits Rectangle {
                         border-width: search-input.has-focus ? 1.5px : 1px;
                         border-color: search-input.has-focus ? Theme.accent : Theme.border-subtle;
 
+                        animate background { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+                        animate border-color { duration: 180ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+
                         HorizontalLayout {
                             padding-left: 10px;
                             padding-right: 6px;
                             spacing: 7px;
                             alignment: stretch;
 
-                            Rectangle {
-                                width: 15px;
-                                SearchIcon {
-                                    size: 14px;
-                                    icon-color: search-input.has-focus ? Theme.accent : Theme.text-tertiary;
+                            VerticalLayout {
+                                alignment: center;
+                                IconSlot {
+                                    slot-width: 15px;
+                                    slot-height: 15px;
+                                    SearchIcon {
+                                        size: 14px;
+                                        icon-color: search-input.has-focus ? Theme.accent : Theme.text-tertiary;
+                                    }
                                 }
                             }
 
@@ -69,6 +80,8 @@ export component NoteListPane inherits Rectangle {
                                     x: 0px;
                                     width: parent.width;
                                     height: parent.height;
+
+                                    animate color { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
                                 }
 
                                 search-input := TextInput {
@@ -82,18 +95,23 @@ export component NoteListPane inherits Rectangle {
                                     width: parent.width;
                                     height: parent.height;
                                     edited => { root.search-changed(self.text); }
+
+                                    animate color { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
                                 }
                             }
 
-                            if root.search-query != "": IconButton {
-                                btn-size: 22px;
-                                clicked => {
-                                    root.search-query = "";
-                                    root.search-changed("");
-                                }
-                                CloseIcon {
-                                    size: 12px;
-                                    icon-color: Theme.text-secondary;
+                            if root.search-query != "": VerticalLayout {
+                                alignment: center;
+                                IconButton {
+                                    btn-size: 22px;
+                                    clicked => {
+                                        root.search-query = "";
+                                        root.search-changed("");
+                                    }
+                                    CloseIcon {
+                                        size: 12px;
+                                        icon-color: Theme.text-secondary;
+                                    }
                                 }
                             }
                         }
@@ -106,6 +124,8 @@ export component NoteListPane inherits Rectangle {
                 height: 38px;
                 background: Theme.bg-banner;
 
+                animate background { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+
                 HorizontalLayout {
                     padding-left: 14px;
                     padding-right: 10px;
@@ -116,27 +136,39 @@ export component NoteListPane inherits Rectangle {
                         color: Theme.text-secondary;
                         font-size: 12px;
                         vertical-alignment: center;
+
+                        animate color { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
                     }
 
-                    Rectangle {
-                        height: 24px;
-                        border-radius: Theme.radius-sm;
-                        background: empty-ta.has-hover ? Theme.danger-bg : transparent;
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            height: 24px;
+                            border-radius: Theme.radius-sm;
+                            background: empty-ta.pressed ? Theme.danger-bg
+                                      : empty-ta.has-hover ? Theme.danger-bg
+                                      : transparent;
+                            transform-scale: empty-ta.pressed ? 0.94 : 1.0;
 
-                        empty-ta := TouchArea {
-                            mouse-cursor: pointer;
-                            clicked => { root.request-empty-trash(); }
-                        }
+                            animate background { duration: 160ms; easing: ease-out; }
+                            animate transform-scale { duration: 120ms; easing: ease-out; }
 
-                        HorizontalLayout {
-                            padding-left: 8px;
-                            padding-right: 8px;
-                            Text {
-                                text: "Empty";
-                                color: Theme.danger;
-                                font-size: 12px;
-                                font-weight: 600;
-                                vertical-alignment: center;
+                            empty-ta := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.request-empty-trash(); }
+                            }
+
+                            HorizontalLayout {
+                                padding-left: 8px;
+                                padding-right: 8px;
+                                alignment: center;
+                                Text {
+                                    text: "Empty";
+                                    color: Theme.danger;
+                                    font-size: 12px;
+                                    font-weight: 600;
+                                    vertical-alignment: center;
+                                }
                             }
                         }
                     }
@@ -146,6 +178,8 @@ export component NoteListPane inherits Rectangle {
             Rectangle {
                 height: 1px;
                 background: Theme.border-subtle;
+
+                animate background { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
             }
 
             // Empty states
@@ -164,6 +198,8 @@ export component NoteListPane inherits Rectangle {
                         font-size: 15px;
                         font-weight: 600;
                         horizontal-alignment: center;
+
+                        animate color { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
                     }
 
                     Text {
@@ -174,6 +210,8 @@ export component NoteListPane inherits Rectangle {
                         font-size: 12.5px;
                         horizontal-alignment: center;
                         wrap: word-wrap;
+
+                        animate color { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
                     }
 
                     if root.search-query != "": HorizontalLayout {
@@ -181,7 +219,13 @@ export component NoteListPane inherits Rectangle {
                         Rectangle {
                             height: 30px;
                             border-radius: Theme.radius-md;
-                            background: clr-ta.has-hover ? Theme.bg-selected-nav : Theme.bg-hover;
+                            background: clr-ta.pressed ? Theme.bg-selected-nav
+                                      : clr-ta.has-hover ? Theme.bg-selected-nav
+                                      : Theme.bg-hover;
+                            transform-scale: clr-ta.pressed ? 0.95 : 1.0;
+
+                            animate background { duration: 160ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+                            animate transform-scale { duration: 120ms; easing: ease-out; }
 
                             clr-ta := TouchArea {
                                 mouse-cursor: pointer;
@@ -194,6 +238,7 @@ export component NoteListPane inherits Rectangle {
                             HorizontalLayout {
                                 padding-left: 14px;
                                 padding-right: 14px;
+                                alignment: center;
                                 Text {
                                     text: "Clear Search";
                                     color: Theme.text-primary;
@@ -210,7 +255,13 @@ export component NoteListPane inherits Rectangle {
                         Rectangle {
                             height: 32px;
                             border-radius: Theme.radius-md;
-                            background: new-ta.has-hover ? Theme.accent-hover : Theme.accent;
+                            background: new-ta.pressed ? Theme.accent-hover
+                                      : new-ta.has-hover ? Theme.accent-hover
+                                      : Theme.accent;
+                            transform-scale: new-ta.pressed ? 0.95 : 1.0;
+
+                            animate background { duration: 160ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+                            animate transform-scale { duration: 120ms; easing: ease-out; }
 
                             new-ta := TouchArea {
                                 mouse-cursor: pointer;
@@ -220,6 +271,7 @@ export component NoteListPane inherits Rectangle {
                             HorizontalLayout {
                                 padding-left: 16px;
                                 padding-right: 16px;
+                                alignment: center;
                                 Text {
                                     text: "New Note";
                                     color: Theme.accent-text;
@@ -256,16 +308,21 @@ export component NoteListPane inherits Rectangle {
                             font-size: 11.5px;
                             font-weight: 700;
                             letter-spacing: 0.3px;
+
+                            animate color { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
                         }
                     }
 
                     card := Rectangle {
                         border-radius: Theme.radius-md;
-                        background: note.selected ? Theme.bg-selected-note
+                        background: card-ta.pressed ? Theme.bg-selected-note
+                                  : note.selected ? Theme.bg-selected-note
                                   : card-ta.has-hover ? Theme.bg-hover
                                   : transparent;
+                        transform-scale: card-ta.pressed ? 0.985 : 1.0;
 
-                        animate background { duration: 100ms; easing: ease-out; }
+                        animate background { duration: 190ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+                        animate transform-scale { duration: 120ms; easing: ease-out; }
 
                         card-ta := TouchArea {
                             mouse-cursor: pointer;
@@ -289,19 +346,36 @@ export component NoteListPane inherits Rectangle {
                                     color: Theme.text-primary;
                                     font-size: 13.5px;
                                     font-weight: 600;
+                                    vertical-alignment: center;
                                     overflow: elide;
                                     horizontal-stretch: 1;
+
+                                    animate color { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
                                 }
 
-                                if note.is-locked: LockIcon {
-                                    size: 13px;
-                                    icon-color: Theme.text-secondary;
+                                if note.is-locked: VerticalLayout {
+                                    alignment: center;
+                                    IconSlot {
+                                        slot-width: 14px;
+                                        slot-height: 14px;
+                                        LockIcon {
+                                            size: 13px;
+                                            icon-color: Theme.text-secondary;
+                                        }
+                                    }
                                 }
 
-                                if note.is-pinned: PinIcon {
-                                    size: 13px;
-                                    filled: true;
-                                    icon-color: Theme.accent;
+                                if note.is-pinned: VerticalLayout {
+                                    alignment: center;
+                                    IconSlot {
+                                        slot-width: 14px;
+                                        slot-height: 14px;
+                                        PinIcon {
+                                            size: 13px;
+                                            filled: true;
+                                            icon-color: Theme.accent;
+                                        }
+                                    }
                                 }
                             }
 
@@ -315,6 +389,9 @@ export component NoteListPane inherits Rectangle {
                                     color: note.selected ? Theme.text-primary : Theme.text-secondary;
                                     font-size: 12px;
                                     font-weight: 500;
+                                    vertical-alignment: center;
+
+                                    animate color { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
                                 }
 
                                 Text {
@@ -323,8 +400,11 @@ export component NoteListPane inherits Rectangle {
                                         : "No additional text";
                                     color: Theme.text-secondary;
                                     font-size: 12px;
+                                    vertical-alignment: center;
                                     overflow: elide;
                                     horizontal-stretch: 1;
+
+                                    animate color { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
                                 }
                             }
 
@@ -334,16 +414,26 @@ export component NoteListPane inherits Rectangle {
                                 spacing: 5px;
                                 alignment: start;
 
-                                FolderIcon {
-                                    size: 11px;
-                                    icon-color: Theme.text-tertiary;
+                                VerticalLayout {
+                                    alignment: center;
+                                    IconSlot {
+                                        slot-width: 12px;
+                                        slot-height: 12px;
+                                        FolderIcon {
+                                            size: 11px;
+                                            icon-color: Theme.text-tertiary;
+                                        }
+                                    }
                                 }
 
                                 Text {
                                     text: note.folder-name;
                                     color: Theme.text-tertiary;
                                     font-size: 11px;
+                                    vertical-alignment: center;
                                     overflow: elide;
+
+                                    animate color { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
                                 }
                             }
                         }
@@ -358,6 +448,8 @@ export component NoteListPane inherits Rectangle {
                             Rectangle {
                                 height: 1px;
                                 background: Theme.border-subtle;
+
+                                animate background { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
                             }
                         }
                     }
@@ -369,6 +461,8 @@ export component NoteListPane inherits Rectangle {
         Rectangle {
             width: 1px;
             background: Theme.border;
+
+            animate background { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
         }
     }
 }

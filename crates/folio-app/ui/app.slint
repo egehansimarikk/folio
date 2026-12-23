@@ -10,6 +10,7 @@ import {
     SunIcon,
     MoonIcon,
     IconButton,
+    IconSlot,
 } from "icons.slint";
 import { Sidebar } from "sidebar.slint";
 import { NoteListPane } from "note_list.slint";
@@ -25,11 +26,14 @@ export { Theme, FolderRow, NoteRow, MoveTargetRow }
 
 export component MainWindow inherits Window {
     title: "Folio";
+    icon: @image-url("../assets/folio-128.png");
     min-width: 820px;
     min-height: 540px;
     preferred-width: 1180px;
     preferred-height: 760px;
     background: Theme.bg-editor;
+
+    animate background { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
 
     // Navigation & list state
     in-out property <bool> sidebar-collapsed: false;
@@ -47,6 +51,7 @@ export component MainWindow inherits Window {
 
     // Active editor & rich-canvas state
     in property <bool> has-selected-note: false;
+    in property <bool> note-transitioning: false;
     in property <bool> selected-note-pinned: false;
     in property <bool> selected-note-deleted: false;
     in property <string> editor-meta-timestamp: "";
@@ -64,6 +69,9 @@ export component MainWindow inherits Window {
     out property <length> canvas-height: editor-pane.canvas-height;
 
     private property <bool> shift-held: false;
+    private property <length> toolbar-left-width: root.sidebar-collapsed ? 158px : 232px;
+
+    animate toolbar-left-width { duration: 240ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
 
     // Transient error toast
     in property <string> toast-message: "";
@@ -192,150 +200,225 @@ export component MainWindow inherits Window {
         VerticalLayout {
             spacing: 0px;
 
-            // Unified Apple-Notes-style Top Toolbar
+            // Unified Apple-Notes-style Top Toolbar aligned to the 3-pane grid
             Rectangle {
                 height: 48px;
                 background: Theme.bg-toolbar;
 
+                animate background { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+
                 VerticalLayout {
                     HorizontalLayout {
                         vertical-stretch: 1;
-                        padding-left: 12px;
-                        padding-right: 12px;
-                        spacing: 8px;
+                        spacing: 0px;
                         alignment: stretch;
 
-                        // Left cluster: Sidebar toggle + New Note
-                        HorizontalLayout {
-                            spacing: 6px;
-                            alignment: start;
+                        // Left cluster aligned with Sidebar width (232px expanded)
+                        Rectangle {
+                            width: root.toolbar-left-width;
+                            background: transparent;
 
-                            VerticalLayout {
-                                alignment: center;
-                                IconButton {
-                                    active: !root.sidebar-collapsed;
-                                    clicked => { root.toggle-sidebar(); }
+                            HorizontalLayout {
+                                padding-left: 12px;
+                                padding-right: 10px;
+                                spacing: 8px;
+                                alignment: start;
 
-                                    SidebarIcon {
-                                        size: 16px;
-                                        icon-color: Theme.text-secondary;
+                                VerticalLayout {
+                                    alignment: center;
+                                    IconButton {
+                                        active: !root.sidebar-collapsed;
+                                        clicked => { root.toggle-sidebar(); }
+
+                                        SidebarIcon {
+                                            size: 16px;
+                                            icon-color: Theme.text-secondary;
+                                        }
+                                    }
+                                }
+
+                                VerticalLayout {
+                                    alignment: center;
+                                    Rectangle {
+                                        height: 30px;
+                                        border-radius: Theme.radius-sm;
+                                        background: new-btn-ta.pressed ? Theme.accent-hover
+                                                  : new-btn-ta.has-hover ? Theme.accent-hover
+                                                  : Theme.accent;
+                                        transform-scale: new-btn-ta.pressed ? 0.95 : (new-btn-ta.has-hover ? 1.02 : 1.0);
+
+                                        animate background { duration: 170ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+                                        animate transform-scale { duration: 130ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+
+                                        new-btn-ta := TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => { root.create-note(); }
+                                        }
+
+                                        HorizontalLayout {
+                                            padding-left: 10px;
+                                            padding-right: 12px;
+                                            spacing: 6px;
+                                            alignment: center;
+
+                                            VerticalLayout {
+                                                alignment: center;
+                                                IconSlot {
+                                                    slot-width: 15px;
+                                                    slot-height: 15px;
+                                                    ComposeIcon {
+                                                        size: 14px;
+                                                        icon-color: Theme.accent-text;
+                                                    }
+                                                }
+                                            }
+
+                                            Text {
+                                                text: "New Note";
+                                                color: Theme.accent-text;
+                                                font-size: 12.5px;
+                                                font-weight: 600;
+                                                vertical-alignment: center;
+                                            }
+                                        }
                                     }
                                 }
                             }
 
-                            VerticalLayout {
-                                alignment: center;
-                                Rectangle {
-                                    height: 30px;
-                                    border-radius: Theme.radius-sm;
-                                    background: new-btn-ta.has-hover ? Theme.accent-hover : Theme.accent;
+                            // Subtle right divider aligned to sidebar split
+                            Rectangle {
+                                x: parent.width - 1px;
+                                y: 12px;
+                                width: 1px;
+                                height: parent.height - 24px;
+                                background: Theme.border-subtle;
 
-                                    animate background { duration: 110ms; easing: ease-out; }
-
-                                    new-btn-ta := TouchArea {
-                                        mouse-cursor: pointer;
-                                        clicked => { root.create-note(); }
-                                    }
-
-                                    HorizontalLayout {
-                                        padding-left: 10px;
-                                        padding-right: 12px;
-                                        spacing: 6px;
-                                        alignment: center;
-
-                                        ComposeIcon {
-                                            size: 14px;
-                                            icon-color: Theme.accent-text;
-                                        }
-
-                                        Text {
-                                            text: "New Note";
-                                            color: Theme.accent-text;
-                                            font-size: 12.5px;
-                                            font-weight: 600;
-                                            vertical-alignment: center;
-                                        }
-                                    }
-                                }
+                                animate background { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
                             }
                         }
 
-                        // Center cluster: active collection + sort picker
-                        HorizontalLayout {
-                            horizontal-stretch: 1;
-                            padding-left: 10px;
-                            spacing: 10px;
-                            alignment: start;
+                        // Center cluster aligned cleanly with NoteListPane width (304px)
+                        Rectangle {
+                            width: 304px;
+                            background: transparent;
 
-                            Text {
-                                text: root.collection-title;
-                                color: Theme.text-primary;
-                                font-size: 14.5px;
-                                font-weight: 700;
-                                vertical-alignment: center;
-                                overflow: elide;
-                            }
+                            HorizontalLayout {
+                                padding-left: 14px;
+                                padding-right: 12px;
+                                spacing: 8px;
+                                alignment: space-between;
 
-                            VerticalLayout {
-                                alignment: center;
-                                Rectangle {
-                                    height: 20px;
-                                    border-radius: 10px;
-                                    background: Theme.bg-input;
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    alignment: start;
+                                    horizontal-stretch: 1;
 
-                                    HorizontalLayout {
-                                        padding-left: 8px;
-                                        padding-right: 8px;
-                                        Text {
-                                            text: root.collection-note-count;
-                                            color: Theme.text-secondary;
-                                            font-size: 11px;
-                                            font-weight: 600;
-                                            vertical-alignment: center;
-                                        }
-                                    }
-                                }
-                            }
+                                    Text {
+                                        text: root.collection-title;
+                                        color: Theme.text-primary;
+                                        font-size: 14.5px;
+                                        font-weight: 700;
+                                        vertical-alignment: center;
+                                        overflow: elide;
 
-                            if root.active-nav != "deleted": VerticalLayout {
-                                alignment: center;
-                                Rectangle {
-                                    height: 28px;
-                                    border-radius: Theme.radius-sm;
-                                    background: root.sort-menu-open ? Theme.bg-selected-nav
-                                              : sort-ta.has-hover ? Theme.bg-hover
-                                              : transparent;
-
-                                    sort-ta := TouchArea {
-                                        mouse-cursor: pointer;
-                                        clicked => { root.sort-menu-open = !root.sort-menu-open; }
+                                        animate color { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
                                     }
 
-                                    HorizontalLayout {
-                                        padding-left: 8px;
-                                        padding-right: 9px;
-                                        spacing: 5px;
+                                    VerticalLayout {
                                         alignment: center;
+                                        Rectangle {
+                                            height: 20px;
+                                            border-radius: 10px;
+                                            background: Theme.bg-input;
 
-                                        SortIcon {
-                                            size: 14px;
-                                            icon-color: Theme.text-secondary;
-                                        }
+                                            animate background { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
 
-                                        Text {
-                                            text: root.sort-order-label;
-                                            color: Theme.text-secondary;
-                                            font-size: 12px;
-                                            font-weight: 500;
-                                            vertical-alignment: center;
+                                            HorizontalLayout {
+                                                padding-left: 8px;
+                                                padding-right: 8px;
+                                                alignment: center;
+                                                Text {
+                                                    text: root.collection-note-count;
+                                                    color: Theme.text-secondary;
+                                                    font-size: 11px;
+                                                    font-weight: 600;
+                                                    vertical-alignment: center;
+
+                                                    animate color { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+                                                }
+                                            }
                                         }
                                     }
                                 }
+
+                                if root.active-nav != "deleted": VerticalLayout {
+                                    alignment: center;
+                                    Rectangle {
+                                        height: 28px;
+                                        border-radius: Theme.radius-sm;
+                                        background: sort-ta.pressed ? Theme.bg-selected-nav
+                                                  : root.sort-menu-open ? Theme.bg-selected-nav
+                                                  : sort-ta.has-hover ? Theme.bg-hover
+                                                  : transparent;
+                                        transform-scale: sort-ta.pressed ? 0.95 : 1.0;
+
+                                        animate background { duration: 170ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+                                        animate transform-scale { duration: 120ms; easing: ease-out; }
+
+                                        sort-ta := TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => { root.sort-menu-open = !root.sort-menu-open; }
+                                        }
+
+                                        HorizontalLayout {
+                                            padding-left: 8px;
+                                            padding-right: 9px;
+                                            spacing: 5px;
+                                            alignment: center;
+
+                                            VerticalLayout {
+                                                alignment: center;
+                                                IconSlot {
+                                                    slot-width: 14px;
+                                                    slot-height: 14px;
+                                                    SortIcon {
+                                                        size: 14px;
+                                                        icon-color: Theme.text-secondary;
+                                                    }
+                                                }
+                                            }
+
+                                            Text {
+                                                text: root.sort-order-label;
+                                                color: Theme.text-secondary;
+                                                font-size: 12px;
+                                                font-weight: 500;
+                                                vertical-alignment: center;
+
+                                                animate color { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Subtle right divider aligned to note-list / editor split
+                            Rectangle {
+                                x: parent.width - 1px;
+                                y: 12px;
+                                width: 1px;
+                                height: parent.height - 24px;
+                                background: Theme.border-subtle;
+
+                                animate background { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
                             }
                         }
 
                         // Right cluster: active note controls + word count toggle + theme toggle
                         HorizontalLayout {
+                            horizontal-stretch: 1;
+                            padding-left: 12px;
+                            padding-right: 12px;
                             spacing: 4px;
                             alignment: end;
 
@@ -409,10 +492,14 @@ export component MainWindow inherits Window {
                             // Subtle vertical separator
                             VerticalLayout {
                                 alignment: center;
+                                padding-left: 4px;
+                                padding-right: 4px;
                                 Rectangle {
                                     width: 1px;
                                     height: 18px;
                                     background: Theme.border;
+
+                                    animate background { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
                                 }
                             }
 
@@ -422,9 +509,14 @@ export component MainWindow inherits Window {
                                 Rectangle {
                                     height: 28px;
                                     border-radius: Theme.radius-sm;
-                                    background: root.show-word-count ? Theme.bg-selected-nav
+                                    background: wc-ta.pressed ? Theme.bg-selected-nav
+                                              : root.show-word-count ? Theme.bg-selected-nav
                                               : wc-ta.has-hover ? Theme.bg-hover
                                               : transparent;
+                                    transform-scale: wc-ta.pressed ? 0.92 : 1.0;
+
+                                    animate background { duration: 170ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+                                    animate transform-scale { duration: 120ms; easing: ease-out; }
 
                                     wc-ta := TouchArea {
                                         mouse-cursor: pointer;
@@ -434,12 +526,15 @@ export component MainWindow inherits Window {
                                     HorizontalLayout {
                                         padding-left: 8px;
                                         padding-right: 8px;
+                                        alignment: center;
                                         Text {
                                             text: "Aa";
                                             color: root.show-word-count ? Theme.accent : Theme.text-secondary;
                                             font-size: 12px;
                                             font-weight: 700;
                                             vertical-alignment: center;
+
+                                            animate color { duration: 200ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
                                         }
                                     }
                                 }
@@ -467,6 +562,8 @@ export component MainWindow inherits Window {
                     Rectangle {
                         height: 1px;
                         background: Theme.border;
+
+                        animate background { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
                     }
                 }
             }
@@ -508,6 +605,7 @@ export component MainWindow inherits Window {
                 editor-pane := EditorPane {
                     horizontal-stretch: 1;
                     has-note: root.has-selected-note;
+                    note-transitioning: root.note-transitioning;
                     is-deleted: root.selected-note-deleted;
                     shift-held: root.shift-held;
                     meta-timestamp: root.editor-meta-timestamp;
@@ -540,10 +638,12 @@ export component MainWindow inherits Window {
         }
     }
 
-    // Transient error notification toast
-    if root.toast-message != "": Rectangle {
+    // Transient error notification toast (smooth fade + slide up/down)
+    Rectangle {
+        visible: self.opacity > 0.01;
+        opacity: root.toast-message != "" ? 1.0 : 0.0;
         x: (root.width - self.width) / 2;
-        y: root.height - 60px;
+        y: root.toast-message != "" ? root.height - 60px : root.height - 44px;
         width: min(460px, root.width - 48px);
         height: 38px;
         border-radius: Theme.radius-md;
@@ -551,8 +651,14 @@ export component MainWindow inherits Window {
         drop-shadow-blur: 14px;
         drop-shadow-offset-y: 4px;
         drop-shadow-color: #00000040;
+        transform-scale: root.toast-message != "" ? 1.0 : 0.96;
+
+        animate opacity { duration: 200ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+        animate y { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+        animate transform-scale { duration: 200ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
 
         TouchArea {
+            enabled: root.toast-message != "";
             mouse-cursor: pointer;
             clicked => { root.dismiss-toast(); }
         }
@@ -572,12 +678,13 @@ export component MainWindow inherits Window {
         }
     }
 
-    // Sort menu popover
-    if root.sort-menu-open: SortMenuOverlay {
+    // Sort menu popover (scale + fade in/out, anchored under note-list header right edge)
+    SortMenuOverlay {
+        open: root.sort-menu-open;
         width: root.width;
         height: root.height;
         sort-order-index: root.sort-order-index;
-        anchor-x: root.sidebar-collapsed ? 240px : 380px;
+        anchor-x: root.toolbar-left-width + 304px - 188px - 12px;
         anchor-y: 46px;
 
         select-sort(idx) => {
@@ -587,9 +694,9 @@ export component MainWindow inherits Window {
         dismissed => { root.sort-menu-open = false; }
     }
 
-    // Folder create / rename modal (visibility-controlled for programmatic focus)
+    // Folder create / rename modal (scale + fade in/out)
     folder-dialog := FolderNameDialog {
-        visible: root.folder-dialog-open;
+        open: root.folder-dialog-open;
         width: root.width;
         height: root.height;
         dialog-title: root.folder-dialog-title;
@@ -601,8 +708,9 @@ export component MainWindow inherits Window {
         cancelled => { root.cancel-folder-dialog(); }
     }
 
-    // Move note to folder modal
-    if root.move-dialog-open: MoveFolderDialog {
+    // Move note to folder modal (scale + fade in/out)
+    MoveFolderDialog {
+        open: root.move-dialog-open;
         width: root.width;
         height: root.height;
         targets: root.move-targets;
@@ -611,8 +719,9 @@ export component MainWindow inherits Window {
         cancelled => { root.close-move-note-dialog(); }
     }
 
-    // Confirmation modal (delete folder, delete permanently, empty trash)
-    if root.confirm-dialog-open: ConfirmDialog {
+    // Confirmation modal (scale + fade in/out)
+    ConfirmDialog {
+        open: root.confirm-dialog-open;
         width: root.width;
         height: root.height;
         dialog-title: root.confirm-dialog-title;
