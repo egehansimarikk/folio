@@ -589,7 +589,8 @@ impl AppController {
                 state.config = config;
                 state.apply_config_to_ui();
                 state.apply_snapshot(snapshot);
-                state.set_selected_note_in_ui(selected_note, false);
+                let should_focus = selected_note.is_some();
+                state.set_selected_note_in_ui(selected_note, should_focus);
             }
             WorkerEvent::ViewRefreshed {
                 snapshot,

@@ -8,9 +8,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use folio_storage::StoragePaths;
-use slint::winit_030::{
-    EventResult, WinitWindowAccessor, winit::event::WindowEvent, winit::window::ResizeDirection,
-};
+use slint::winit_030::{EventResult, WinitWindowAccessor, winit::event::WindowEvent};
 use slint::{CloseRequestResponse, ComponentHandle};
 use tracing::error;
 use tracing_subscriber::EnvFilter;
@@ -69,36 +67,6 @@ fn bind_csd_window_controls(ui: &MainWindow, controller: &Rc<RefCell<AppControll
                 let next = !win.window().is_maximized();
                 win.window().set_maximized(next);
                 win.set_window_maximized(next);
-            }
-        });
-    }
-    {
-        let ui_weak = ui.as_weak();
-        ui.on_window_drag(move || {
-            if let Some(win) = ui_weak.upgrade() {
-                win.window().with_winit_window(|winit_win| {
-                    let _ = winit_win.drag_window();
-                });
-            }
-        });
-    }
-    {
-        let ui_weak = ui.as_weak();
-        ui.on_window_resize(move |dir_code| {
-            let dir = match dir_code {
-                0 => ResizeDirection::North,
-                1 => ResizeDirection::South,
-                2 => ResizeDirection::East,
-                3 => ResizeDirection::West,
-                4 => ResizeDirection::NorthWest,
-                5 => ResizeDirection::NorthEast,
-                6 => ResizeDirection::SouthWest,
-                _ => ResizeDirection::SouthEast,
-            };
-            if let Some(win) = ui_weak.upgrade() {
-                win.window().with_winit_window(|winit_win| {
-                    let _ = winit_win.drag_resize_window(dir);
-                });
             }
         });
     }
@@ -187,3 +155,161 @@ fn main() {
     });
     controller.borrow_mut().shutdown();
 }
+
+#[cfg(test)]
+mod ui_interaction_tests {
+    use super::*;
+    use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
+    use slint::platform::{Platform, PointerEventButton, WindowAdapter, WindowEvent};
+    use slint::{LogicalPosition, PhysicalSize, VecModel};
+    use std::cell::Cell;
+
+    struct TestPlatform(Rc<MinimalSoftwareWindow>);
+
+    impl Platform for TestPlatform {
+        fn create_window_adapter(&self) -> Result<Rc<dyn WindowAdapter>, slint::PlatformError> {
+            Ok(self.0.clone())
+        }
+    }
+
+    /// Regression test for Wayland CSD pointer-grab deadlock & overlay focus routing:
+    /// 1. Dragging the window header (where Wayland swallows the final `PointerReleased`
+    ///    after compositor move handoff) must NOT leave a stuck `TouchArea` mouse grab.
+    /// 2. Subsequent clicks on the editor canvas, sidebar, note list, and toolbar capsules
+    ///    must route cleanly and focus the editor for typing.
+    /// 3. Opening the Find bar, Folder dialog, or Link popover must make them immediately
+    ///    focusable on frame 0 without waiting for the opacity animation.
+    #[test]
+    fn wayland_header_drag_does_not_block_canvas_or_controls() {
+        let sw = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+        slint::platform::set_platform(Box::new(TestPlatform(sw.clone()))).unwrap();
+
+        let ui = MainWindow::new().unwrap();
+        sw.set_size(PhysicalSize::new(1200, 780));
+        ui.set_has_selected_note(true);
+        ui.set_selected_note_deleted(false);
+        ui.set_notes(slint::ModelRc::from(Rc::new(VecModel::from(vec![NoteRow {
+            id: "note-1".into(),
+            title: "Test Note".into(),
+            snippet: "Hello".into(),
+            timestamp: "Now".into(),
+            folder_name: "".into(),
+            section_header: "Today".into(),
+            is_pinned: false,
+            is_locked: false,
+            selected: true,
+        }]))));
+
+        let pointer_down_hits = Rc::new(Cell::new(0usize));
+        let key_hits = Rc::new(Cell::new(0usize));
+        let canvas_focused = Rc::new(Cell::new(false));
+        let pinned_nav_hits = Rc::new(Cell::new(0usize));
+        let select_note_hits = Rc::new(Cell::new(0usize));
+        let maximize_hits = Rc::new(Cell::new(0usize));
+
+        {
+            let h = Rc::clone(&pointer_down_hits);
+            ui.on_canvas_pointer_down(move |_, _, _, _| h.set(h.get() + 1));
+        }
+        {
+            let h = Rc::clone(&key_hits);
+            ui.on_canvas_key_pressed(move |_, _, _, _, _| {
+                h.set(h.get() + 1);
+                true
+            });
+        }
+        {
+            let f = Rc::clone(&canvas_focused);
+            ui.on_canvas_focus_changed(move |focused| f.set(focused));
+        }
+        {
+            let h = Rc::clone(&pinned_nav_hits);
+            ui.on_select_pinned_notes(move || h.set(h.get() + 1));
+        }
+        {
+            let h = Rc::clone(&select_note_hits);
+            ui.on_select_note(move |_| h.set(h.get() + 1));
+        }
+        {
+            let h = Rc::clone(&maximize_hits);
+            ui.on_window_toggle_maximize(move || h.set(h.get() + 1));
+        }
+
+        // Force initial layout pass so geometry is computed.
+        sw.draw_if_needed(|_| {});
+        assert!(ui.get_canvas_width() > 400.0);
+        assert!(ui.get_canvas_height() > 400.0);
+
+        let click = |x: f32, y: f32| {
+            let pos = LogicalPosition::new(x, y);
+            sw.dispatch_event(WindowEvent::PointerMoved { position: pos });
+            sw.dispatch_event(WindowEvent::PointerPressed {
+                position: pos,
+                button: PointerEventButton::Left,
+            });
+            sw.dispatch_event(WindowEvent::PointerReleased {
+                position: pos,
+                button: PointerEventButton::Left,
+            });
+        };
+
+        // 1. Simulate a Wayland CSD window drag on empty editor header space (x=820, y=30):
+        //    Press -> drag past threshold -> NO PointerReleased (Wayland compositor takes grab).
+        sw.dispatch_event(WindowEvent::PointerMoved {
+            position: LogicalPosition::new(820.0, 30.0),
+        });
+        sw.dispatch_event(WindowEvent::PointerPressed {
+            position: LogicalPosition::new(820.0, 30.0),
+            button: PointerEventButton::Left,
+        });
+        sw.dispatch_event(WindowEvent::PointerMoved {
+            position: LogicalPosition::new(840.0, 30.0),
+        });
+
+        // 2. Immediately click the editor canvas and type — must not be swallowed by any grab.
+        click(850.0, 350.0);
+        assert_eq!(pointer_down_hits.get(), 1, "canvas click must reach canvas-touch");
+        assert!(canvas_focused.get(), "clicking canvas must focus canvas-focus");
+
+        sw.dispatch_event(WindowEvent::KeyPressed { text: "a".into() });
+        sw.dispatch_event(WindowEvent::KeyReleased { text: "a".into() });
+        assert_eq!(key_hits.get(), 1, "typing must reach canvas-key-pressed");
+
+        // 3. Click sidebar nav item, note list card, and Aa toolbar button.
+        click(100.0, 95.0);
+        assert_eq!(pinned_nav_hits.get(), 1, "sidebar Pinned click must work");
+
+        click(380.0, 155.0);
+        assert_eq!(select_note_hits.get(), 1, "note list card click must work");
+
+        click(586.0, 30.0);
+        assert!(ui.get_format_popover_open(), "Aa capsule button must open FormatPopover");
+
+        // Dismiss FormatPopover by clicking backdrop outside the popover card.
+        click(1000.0, 500.0);
+        assert!(!ui.get_format_popover_open(), "backdrop click must dismiss FormatPopover");
+
+        // 4. Verify Find bar, Folder dialog, and Link popover accept keyboard input immediately on frame 0.
+        ui.set_find_bar_open(true);
+        ui.invoke_focus_find_bar();
+        sw.dispatch_event(WindowEvent::KeyPressed { text: "f".into() });
+        sw.dispatch_event(WindowEvent::KeyReleased { text: "f".into() });
+        assert_eq!(ui.get_find_query().as_str(), "f");
+        ui.set_find_bar_open(false);
+
+        ui.set_folder_dialog_open(true);
+        ui.invoke_focus_folder_dialog_input();
+        sw.dispatch_event(WindowEvent::KeyPressed { text: "w".into() });
+        sw.dispatch_event(WindowEvent::KeyReleased { text: "w".into() });
+        assert_eq!(ui.get_folder_dialog_value().as_str(), "w");
+        ui.set_folder_dialog_open(false);
+
+        ui.set_link_popover_open(true);
+        ui.invoke_focus_link_dialog_input();
+        sw.dispatch_event(WindowEvent::KeyPressed { text: "h".into() });
+        sw.dispatch_event(WindowEvent::KeyReleased { text: "h".into() });
+        assert_eq!(ui.get_link_dialog_url().as_str(), "h");
+        ui.set_link_popover_open(false);
+    }
+}
+

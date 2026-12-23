@@ -22,6 +22,7 @@ export component MainWindow inherits Window {
     title: "Folio";
     icon: @image-url("../assets/folio-128.png");
     no-frame: true;
+    resize-border-width: root.window-maximized ? 0px : 6px;
     min-width: 820px;
     min-height: 540px;
     preferred-width: 1200px;
@@ -131,8 +132,6 @@ export component MainWindow inherits Window {
     callback window-close();
     callback window-minimize();
     callback window-toggle-maximize();
-    callback window-drag();
-    callback window-resize(int); // 0=N, 1=S, 2=E, 3=W, 4=NW, 5=NE, 6=SW, 7=SE
 
     // Navigation & note callbacks
     callback toggle-sidebar();
@@ -344,7 +343,6 @@ export component MainWindow inherits Window {
                     window-close => { root.window-close(); }
                     window-minimize => { root.window-minimize(); }
                     window-toggle-maximize => { root.window-toggle-maximize(); }
-                    window-drag => { root.window-drag(); }
 
                     toggle-sidebar => { root.toggle-sidebar(); }
                     select-all => { root.select-all-notes(); }
@@ -368,7 +366,6 @@ export component MainWindow inherits Window {
                     window-close => { root.window-close(); }
                     window-minimize => { root.window-minimize(); }
                     window-toggle-maximize => { root.window-toggle-maximize(); }
-                    window-drag => { root.window-drag(); }
 
                     toggle-sidebar => { root.toggle-sidebar(); }
                     toggle-sort-menu => {
@@ -393,7 +390,6 @@ export component MainWindow inherits Window {
                     over-table-divider: root.over-table-divider;
                     fmt: root.formatting;
 
-                    window-drag => { root.window-drag(); }
                     window-toggle-maximize => { root.window-toggle-maximize(); }
 
                     format-popover-open: root.format-popover-open;
@@ -490,7 +486,7 @@ export component MainWindow inherits Window {
 
         // Transient error notification toast
         Rectangle {
-            visible: self.opacity > 0.01;
+            visible: root.toast-message != "" || self.opacity > 0.01;
             opacity: root.toast-message != "" ? 1.0 : 0.0;
             x: (parent.width - self.width) / 2;
             y: root.toast-message != "" ? parent.height - 58px : parent.height - 42px;
@@ -508,6 +504,7 @@ export component MainWindow inherits Window {
             animate transform-scale { duration: 200ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
 
             TouchArea {
+                visible: root.toast-message != "";
                 enabled: root.toast-message != "";
                 mouse-cursor: pointer;
                 clicked => { root.dismiss-toast(); }
@@ -694,104 +691,6 @@ export component MainWindow inherits Window {
             background: transparent;
 
             animate border-color { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
-        }
-
-        // Native CSD invisible edge & corner resize handles (disabled when maximized)
-        if !root.window-maximized: TouchArea {
-            x: 10px;
-            y: 0px;
-            width: max(0px, parent.width - 20px);
-            height: 5px;
-            mouse-cursor: ns-resize;
-            pointer-event(ev) => {
-                if ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left {
-                    root.window-resize(0);
-                }
-            }
-        }
-        if !root.window-maximized: TouchArea {
-            x: 10px;
-            y: parent.height - 5px;
-            width: max(0px, parent.width - 20px);
-            height: 5px;
-            mouse-cursor: ns-resize;
-            pointer-event(ev) => {
-                if ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left {
-                    root.window-resize(1);
-                }
-            }
-        }
-        if !root.window-maximized: TouchArea {
-            x: parent.width - 5px;
-            y: 10px;
-            width: 5px;
-            height: max(0px, parent.height - 20px);
-            mouse-cursor: ew-resize;
-            pointer-event(ev) => {
-                if ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left {
-                    root.window-resize(2);
-                }
-            }
-        }
-        if !root.window-maximized: TouchArea {
-            x: 0px;
-            y: 10px;
-            width: 5px;
-            height: max(0px, parent.height - 20px);
-            mouse-cursor: ew-resize;
-            pointer-event(ev) => {
-                if ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left {
-                    root.window-resize(3);
-                }
-            }
-        }
-        if !root.window-maximized: TouchArea {
-            x: 0px;
-            y: 0px;
-            width: 10px;
-            height: 10px;
-            mouse-cursor: nwse-resize;
-            pointer-event(ev) => {
-                if ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left {
-                    root.window-resize(4);
-                }
-            }
-        }
-        if !root.window-maximized: TouchArea {
-            x: parent.width - 10px;
-            y: 0px;
-            width: 10px;
-            height: 10px;
-            mouse-cursor: nesw-resize;
-            pointer-event(ev) => {
-                if ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left {
-                    root.window-resize(5);
-                }
-            }
-        }
-        if !root.window-maximized: TouchArea {
-            x: 0px;
-            y: parent.height - 10px;
-            width: 10px;
-            height: 10px;
-            mouse-cursor: nesw-resize;
-            pointer-event(ev) => {
-                if ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left {
-                    root.window-resize(6);
-                }
-            }
-        }
-        if !root.window-maximized: TouchArea {
-            x: parent.width - 10px;
-            y: parent.height - 10px;
-            width: 10px;
-            height: 10px;
-            mouse-cursor: nwse-resize;
-            pointer-event(ev) => {
-                if ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left {
-                    root.window-resize(7);
-                }
-            }
         }
     }
 }

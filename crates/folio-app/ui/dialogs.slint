@@ -52,13 +52,14 @@ export component FolderNameDialog inherits Rectangle {
         name-input.focus();
     }
 
-    visible: self.opacity > 0.01;
+    visible: root.open || self.opacity > 0.01;
     opacity: root.open ? 1.0 : 0.0;
     background: Theme.bg-scrim;
 
     animate opacity { duration: 190ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
 
     TouchArea {
+        visible: root.open;
         enabled: root.open;
         clicked => { root.cancelled(); }
     }
@@ -92,7 +93,7 @@ export component FolderNameDialog inherits Rectangle {
         }
 
         // Absorb clicks inside modal card
-        TouchArea { enabled: root.open; }
+        TouchArea { visible: root.open; enabled: root.open; }
 
         VerticalLayout {
             padding: 20px;
@@ -180,13 +181,14 @@ export component ConfirmDialog inherits Rectangle {
     callback confirmed();
     callback cancelled();
 
-    visible: self.opacity > 0.01;
+    visible: root.open || self.opacity > 0.01;
     opacity: root.open ? 1.0 : 0.0;
     background: Theme.bg-scrim;
 
     animate opacity { duration: 190ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
 
     TouchArea {
+        visible: root.open;
         enabled: root.open;
         clicked => { root.cancelled(); }
     }
@@ -219,7 +221,7 @@ export component ConfirmDialog inherits Rectangle {
             opacity: 0.8;
         }
 
-        TouchArea { enabled: root.open; }
+        TouchArea { visible: root.open; enabled: root.open; }
 
         VerticalLayout {
             padding: 20px;
@@ -267,13 +269,14 @@ export component MoveFolderDialog inherits Rectangle {
     callback selected-target(string); // folder id or "" for All Notes (no folder)
     callback cancelled();
 
-    visible: self.opacity > 0.01;
+    visible: root.open || self.opacity > 0.01;
     opacity: root.open ? 1.0 : 0.0;
     background: Theme.bg-scrim;
 
     animate opacity { duration: 190ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
 
     TouchArea {
+        visible: root.open;
         enabled: root.open;
         clicked => { root.cancelled(); }
     }
@@ -306,7 +309,7 @@ export component MoveFolderDialog inherits Rectangle {
             opacity: 0.8;
         }
 
-        TouchArea { enabled: root.open; }
+        TouchArea { visible: root.open; enabled: root.open; }
 
         VerticalLayout {
             padding: 18px;
@@ -421,13 +424,14 @@ export component SortMenuOverlay inherits Rectangle {
     callback select-sort(int);
     callback dismissed();
 
-    visible: self.opacity > 0.01;
+    visible: root.open || self.opacity > 0.01;
     opacity: root.open ? 1.0 : 0.0;
     background: transparent;
 
     animate opacity { duration: 180ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
 
     TouchArea {
+        visible: root.open;
         enabled: root.open;
         clicked => { root.dismissed(); }
     }
@@ -460,7 +464,7 @@ export component SortMenuOverlay inherits Rectangle {
             opacity: 0.8;
         }
 
-        TouchArea { enabled: root.open; }
+        TouchArea { visible: root.open; enabled: root.open; }
 
         VerticalLayout {
             padding: 6px;

@@ -61,8 +61,7 @@ export component EditorPane inherits Rectangle {
     out property <length> canvas-width: canvas-box.width;
     out property <length> canvas-height: canvas-box.height;
 
-    // Unified CSD window dragging on empty toolbar space
-    callback window-drag();
+    // Unified CSD double-click maximize on empty toolbar space
     callback window-toggle-maximize();
 
     // Floating Formatting Capsule callbacks
@@ -137,14 +136,11 @@ export component EditorPane inherits Rectangle {
             height: 60px;
             background: transparent;
 
-            // Drag window on empty toolbar space + double-click maximize
-            editor-header-drag := TouchArea {
-                pointer-event(ev) => {
-                    if ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left {
-                        root.window-drag();
-                    }
+            // Native CSD drag-to-move (never holds a stuck TouchArea grab on Wayland) + double-click maximize
+            WindowMoveArea {
+                TouchArea {
+                    double-clicked => { root.window-toggle-maximize(); }
                 }
-                double-clicked => { root.window-toggle-maximize(); }
             }
 
             HorizontalLayout {
@@ -407,7 +403,7 @@ export component EditorPane inherits Rectangle {
 
             // Empty state when no note is selected
             Rectangle {
-                visible: self.opacity > 0.01;
+                visible: !root.has-note || self.opacity > 0.01;
                 opacity: root.has-note ? 0.0 : 1.0;
                 y: root.has-note ? 10px : 0px;
                 width: parent.width;
@@ -486,6 +482,8 @@ export component EditorPane inherits Rectangle {
                             animate transform-scale { duration: 130ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
 
                             create-ta := TouchArea {
+                                visible: !root.has-note;
+                                enabled: !root.has-note;
                                 mouse-cursor: pointer;
                                 clicked => { root.request-new-note(); }
                             }
@@ -987,6 +985,7 @@ export component EditorPane inherits Rectangle {
 
                         // Soft Liquid Glass scroll-edge fade when scrolled (text glides smoothly beneath toolbar)
                         Rectangle {
+                            visible: self.opacity > 0.01;
                             x: 0px;
                             y: 0px;
                             width: parent.width;
@@ -1048,7 +1047,7 @@ export component EditorPane inherits Rectangle {
 
                         // Floating In-Note Find & Replace Glass Sheet (Ctrl+F)
                         Rectangle {
-                            visible: self.opacity > 0.01;
+                            visible: root.find-bar-open || self.opacity > 0.01;
                             opacity: root.find-bar-open ? 1.0 : 0.0;
                             x: max(12px, parent.width - self.width - 20px);
                             y: root.find-bar-open ? 6px : -10px;
@@ -1078,7 +1077,10 @@ export component EditorPane inherits Rectangle {
                                 opacity: 0.8;
                             }
 
-                            TouchArea { enabled: root.find-bar-open; }
+                            TouchArea {
+                                visible: root.find-bar-open;
+                                enabled: root.find-bar-open;
+                            }
 
                             VerticalLayout {
                                 padding-left: 10px;
