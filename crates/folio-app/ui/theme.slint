@@ -1,0 +1,68 @@
+export global Theme {
+    in-out property <bool> dark: false;
+
+    // Surfaces
+    out property <color> bg-sidebar:       dark ? #1c1c1e : #f3f2ee;
+    out property <color> bg-list:          dark ? #232326 : #faf9f6;
+    out property <color> bg-editor:        dark ? #1a1a1c : #ffffff;
+    out property <color> bg-toolbar:       dark ? #212124 : #f7f6f2;
+    out property <color> bg-input:         dark ? #2c2c30 : #ebe9e2;
+    out property <color> bg-hover:         dark ? #2d2d32 : #eae8e1;
+    out property <color> bg-selected-nav:  dark ? #323238 : #e4e2da;
+    out property <color> bg-selected-note: dark ? #473a18 : #fcebb8;
+    out property <color> bg-modal:         dark ? #26262a : #ffffff;
+    out property <color> bg-scrim:         dark ? #00000099 : #00000048;
+    out property <color> bg-banner:        dark ? #362d17 : #fdf6dc;
+
+    // Borders & hairlines
+    out property <color> border:           dark ? #333338 : #e3e1da;
+    out property <color> border-subtle:    dark ? #2a2a2f : #eceae3;
+
+    // Accent (Apple Notes warm gold/amber)
+    out property <color> accent:           dark ? #f5c211 : #d49600;
+    out property <color> accent-hover:     dark ? #ffd646 : #b88100;
+    out property <color> accent-text:      dark ? #1a1a1c : #ffffff;
+    out property <color> selection-bg:     dark ? #66521b : #f7dc88;
+
+    // Typography
+    out property <color> text-primary:     dark ? #f3f3f7 : #1d1d1f;
+    out property <color> text-secondary:   dark ? #a3a3ad : #68686f;
+    out property <color> text-tertiary:    dark ? #6e6e78 : #96969e;
+
+    // Semantic
+    out property <color> danger:           dark ? #ff5c54 : #d1342b;
+    out property <color> danger-bg:        dark ? #3d1f20 : #fdeceb;
+    out property <color> success:          dark ? #4cd964 : #248a3d;
+
+    // Radii
+    out property <length> radius-sm: 6px;
+    out property <length> radius-md: 8px;
+    out property <length> radius-lg: 12px;
+}
+
+export struct FolderRow {
+    id: string,
+    name: string,
+    depth: int,
+    note-count: int,
+    selected: bool,
+}
+
+export struct NoteRow {
+    id: string,
+    title: string,
+    snippet: string,
+    timestamp: string,
+    folder-name: string,
+    section-header: string,
+    is-pinned: bool,
+    is-locked: bool,
+    selected: bool,
+}
+
+export struct MoveTargetRow {
+    id: string,
+    name: string,
+    depth: int,
+    is-current: bool,
+}

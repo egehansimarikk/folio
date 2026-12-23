@@ -1,0 +1,1361 @@
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::str::FromStr;
+use std::time::{Duration, Instant};
+
+use chrono::{Local, Utc};
+use folio_core::{
+    AppConfig, CollectionFilter, Document, FolderId, FolderTreeItem, Note, NoteId, NoteSummary,
+    SidebarCounts, SortOrder, classify_note_group, format_note_timestamp,
+};
+use folio_editor::{EditorKey, KeyModifiers, RichEditor};
+use slint::{
+    ComponentHandle, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, Timer, TimerMode,
+    VecModel, Weak, platform::Key,
+};
+
+use crate::clipboard::ClipboardBridge;
+use crate::worker::{SelectionUpdate, StorageWorker, ViewSnapshot, WorkerCommand, WorkerEvent};
+use crate::{FolderRow, MainWindow, MoveTargetRow, NoteRow, Theme};
+
+const AUTOSAVE_DEBOUNCE_MS: u64 = 350;
+const SEARCH_DEBOUNCE_MS: u64 = 40;
+const TOAST_DURATION_MS: u64 = 4200;
+const CARET_BLINK_MS: u64 = 530;
+
+#[derive(Debug, Clone)]
+struct PendingSave {
+    id: NoteId,
+    doc: Document,
+    revision: u64,
+}
+
+#[derive(Debug, Clone)]
+enum FolderDialogMode {
+    Create { parent_id: Option<FolderId> },
+    Rename { id: FolderId },
+}
+
+#[derive(Debug, Clone)]
+enum ConfirmAction {
+    DeleteFolder { id: FolderId },
+    PermanentlyDeleteNote { id: NoteId },
+    EmptyRecentlyDeleted,
+}
+
+pub struct AppController {
+    ui_weak: Weak<MainWindow>,
+    worker: StorageWorker,
+    editor: RichEditor,
+    clipboard: ClipboardBridge,
+    config: AppConfig,
+    filter: CollectionFilter,
+    search_query: String,
+    search_gen: u64,
+    folders: Vec<FolderTreeItem>,
+    counts: SidebarCounts,
+    notes: Vec<NoteSummary>,
+    selected_note: Option<Note>,
+    edit_revision: u64,
+    pending_save: Option<PendingSave>,
+    folder_dialog_mode: Option<FolderDialogMode>,
+    confirm_action: Option<ConfirmAction>,
+    autosave_timer: Timer,
+    search_timer: Timer,
+    toast_timer: Timer,
+    caret_blink_timer: Timer,
+    editor_focused: bool,
+}
+
+impl AppController {
+    pub fn new(ui_weak: Weak<MainWindow>, worker: StorageWorker) -> Rc<RefCell<Self>> {
+        Rc::new(RefCell::new(Self {
+            ui_weak,
+            worker,
+            editor: RichEditor::new(),
+            clipboard: ClipboardBridge::new(),
+            config: AppConfig::default(),
+            filter: CollectionFilter::AllNotes,
+            search_query: String::new(),
+            search_gen: 0,
+            folders: Vec::new(),
+            counts: SidebarCounts::default(),
+            notes: Vec::new(),
+            selected_note: None,
+            edit_revision: 0,
+            pending_save: None,
+            folder_dialog_mode: None,
+            confirm_action: None,
+            autosave_timer: Timer::default(),
+            search_timer: Timer::default(),
+            toast_timer: Timer::default(),
+            caret_blink_timer: Timer::default(),
+            editor_focused: false,
+        }))
+    }
+
+    pub fn bind_ui_callbacks(controller: &Rc<RefCell<Self>>, ui: &MainWindow) {
+        {
+            let ctrl = Rc::clone(controller);
+            ui.on_toggle_sidebar(move || {
+                ctrl.borrow_mut().toggle_sidebar();
+            });
+        }
+        {
+            let ctrl = Rc::clone(controller);
+            ui.on_toggle_theme(move || {
+                ctrl.borrow_mut().toggle_theme();
+            });
+        }
+        {
+            let ctrl = Rc::clone(controller);
+            ui.on_toggle_word_count(move || {
+                ctrl.borrow_mut().toggle_word_count();
+            });
+        }
+        {
+            let ctrl = Rc::clone(controller);
+            ui.on_select_all_notes(move || {
+                ctrl.borrow_mut().set_filter(CollectionFilter::AllNotes);
+            });
+        }
+        {
+            let ctrl = Rc::clone(controller);
+            ui.on_select_pinned_notes(move || {
+                ctrl.borrow_mut().set_filter(CollectionFilter::Pinned);
+            });
+        }
+        {
+            let ctrl = Rc::clone(controller);
+            ui.on_select_recently_deleted(move || {
+                ctrl.borrow_mut()
+                    .set_filter(CollectionFilter::RecentlyDeleted);
+            });
+        }
+        {
+            let ctrl = Rc::clone(controller);
+            ui.on_select_folder(move |id_str| {
+                if let Ok(fid) = FolderId::from_str(id_str.as_str()) {
+                    ctrl.borrow_mut().set_filter(CollectionFilter::Folder(fid));
+                }
+            });
+        }
+        {
+            let ctrl = Rc::clone(controller);
+            ui.on_select_sort_order(move |idx| {
+                ctrl.borrow_mut().set_sort_order(SortOrder::from_index(idx));
+            });
+        }
+        {
+            let ctrl = Rc::clone(controller);
+            ui.on_search_changed(move |query| {
+                AppController::schedule_search(&ctrl, query.to_string());
+            });
+        }
+        {
+            let ctrl = Rc::clone(controller);
+            ui.on_create_note(move || {
+                ctrl.borrow_mut().create_note();
+            });
+        }
+        {
+            let ctrl = Rc::clone(controller);
+            ui.on_select_note(move |id_str| {
+                if let Ok(nid) = NoteId::from_str(id_str.as_str()) {
+                    ctrl.borrow_mut().select_note(nid);
+                }
+            });
+        }
+        {
+            let ctrl = Rc::clone(controller);
+            ui.on_toggle_pin_selected(move || {
+                ctrl.borrow_mut().toggle_pin_selected();
+            });
+        }
+        {
+            let ctrl = Rc::clone(controller);
+            ui.on_delete_selected_note(move || {
+                ctrl.borrow_mut().soft_delete_selected();
+            });
+        }
+        {
+            let ctrl = Rc::clone(controller);
+            ui.on_restore_selected_note(move || {
+                ctrl.borrow_mut().restore_selected();
+            });
+        }
+        {
+            let ctrl = Rc::clone(controller);
+            ui.on_request_permanent_delete_selected(move || {
+                ctrl.borrow_mut().prompt_permanent_delete_selected();
+            });
+        }
+        {
+            let ctrl = Rc::clone(controller);
+            ui.on_request_empty_trash(move || {
+                ctrl.borrow_mut().prompt_empty_trash();
+            });
+        }
+
+        // Rich-text canvas callbacks
+        {
+            let ctrl = Rc::clone(controller);
+            ui.on_canvas_resized(move |w, h| {
+                ctrl.borrow_mut().on_canvas_resized(w, h);
+            });
+        }
+        {
+            let ctrl = Rc::clone(controller);
+            ui.on_canvas_focus_changed(move |focused| {
+                AppController::on_canvas_focus_changed(&ctrl, focused);
+            });
+        }
+        {
+            let ctrl = Rc::clone(controller);
+            ui.on_canvas_pointer_down(move |x, y, shift| {
+                AppController::on_canvas_pointer_down(&ctrl, x, y, shift);
+            });
+        }
+        {
+            let ctrl = Rc::clone(controller);
+            ui.on_canvas_pointer_move(move |x, y| {
+                ctrl.borrow_mut().on_canvas_pointer_move(x, y);
+            });
+        }
+        {
+            let ctrl = Rc::clone(controller);
+            ui.on_canvas_pointer_up(move || {
+                ctrl.borrow_mut().editor.pointer_up();
+            });
+        }
+        {
+            let ctrl = Rc::clone(controller);
+            ui.on_canvas_scroll(move |dy| {
+                ctrl.borrow_mut().on_canvas_scroll(dy);
+            });
+        }
+        {
+            let ctrl = Rc::clone(controller);
+            ui.on_canvas_set_scroll(move |y| {
+                ctrl.borrow_mut().on_canvas_set_scroll(y);
+            });
+        }
+        {
+            let ctrl = Rc::clone(controller);
+            ui.on_canvas_key_pressed(move |text, ctrl_m, shift_m, alt_m, meta_m| {
+                AppController::on_canvas_key_pressed(
+                    &ctrl,
+                    text.as_str(),
+                    KeyModifiers {
+                        ctrl: ctrl_m,
+                        shift: shift_m,
+                        alt: alt_m,
+                        meta: meta_m,
+                    },
+                )
+            });
+        }
+
+        // Folder & modal callbacks
+        {
+            let ctrl = Rc::clone(controller);
+            ui.on_open_new_folder_dialog(move |parent_str| {
+                let parent_id = if parent_str.is_empty() {
+                    None
+                } else {
+                    FolderId::from_str(parent_str.as_str()).ok()
+                };
+                ctrl.borrow_mut().open_new_folder_dialog(parent_id);
+            });
+        }
+        {
+            let ctrl = Rc::clone(controller);
+            ui.on_open_rename_folder_dialog(move |id_str, current_name| {
+                if let Ok(fid) = FolderId::from_str(id_str.as_str()) {
+                    ctrl.borrow_mut()
+                        .open_rename_folder_dialog(fid, current_name.to_string());
+                }
+            });
+        }
+        {
+            let ctrl = Rc::clone(controller);
+            ui.on_open_delete_folder_dialog(move |id_str, folder_name| {
+                if let Ok(fid) = FolderId::from_str(id_str.as_str()) {
+                    ctrl.borrow_mut()
+                        .prompt_delete_folder(fid, folder_name.as_str());
+                }
+            });
+        }
+        {
+            let ctrl = Rc::clone(controller);
+            ui.on_submit_folder_dialog(move |name| {
+                ctrl.borrow_mut().submit_folder_dialog(name.as_str());
+            });
+        }
+        {
+            let ctrl = Rc::clone(controller);
+            ui.on_cancel_folder_dialog(move || {
+                ctrl.borrow_mut().close_folder_dialog();
+            });
+        }
+        {
+            let ctrl = Rc::clone(controller);
+            ui.on_open_move_note_dialog(move || {
+                ctrl.borrow_mut().open_move_note_dialog();
+            });
+        }
+        {
+            let ctrl = Rc::clone(controller);
+            ui.on_move_note_to_folder(move |folder_str| {
+                let target = if folder_str.is_empty() {
+                    None
+                } else {
+                    FolderId::from_str(folder_str.as_str()).ok()
+                };
+                ctrl.borrow_mut().move_selected_note(target);
+            });
+        }
+        {
+            let ctrl = Rc::clone(controller);
+            ui.on_close_move_note_dialog(move || {
+                ctrl.borrow_mut().close_move_note_dialog();
+            });
+        }
+        {
+            let ctrl = Rc::clone(controller);
+            ui.on_confirm_action(move || {
+                ctrl.borrow_mut().execute_confirm_action();
+            });
+        }
+        {
+            let ctrl = Rc::clone(controller);
+            ui.on_cancel_confirm(move || {
+                ctrl.borrow_mut().close_confirm_dialog();
+            });
+        }
+        {
+            let ctrl = Rc::clone(controller);
+            ui.on_dismiss_toast(move || {
+                if let Some(ui) = ctrl.borrow().ui_weak.upgrade() {
+                    ui.set_toast_message(SharedString::new());
+                }
+            });
+        }
+    }
+
+    pub fn bootstrap(&self) {
+        self.worker.send(WorkerCommand::Bootstrap);
+    }
+
+    pub fn shutdown(&mut self) {
+        self.autosave_timer.stop();
+        self.search_timer.stop();
+        self.caret_blink_timer.stop();
+        let pending = self.pending_save.take().map(|p| (p.id, p.doc));
+        self.worker.shutdown_and_flush(pending);
+    }
+
+    pub fn handle_worker_event(controller: &Rc<RefCell<Self>>, event: WorkerEvent) {
+        match event {
+            WorkerEvent::Bootstrapped {
+                config,
+                snapshot,
+                selected_note,
+            } => {
+                let mut state = controller.borrow_mut();
+                state.config = config;
+                state.apply_config_to_ui();
+                state.apply_snapshot(snapshot);
+                state.set_selected_note_in_ui(selected_note, false);
+            }
+            WorkerEvent::ViewRefreshed {
+                snapshot,
+                selection,
+            } => {
+                let mut state = controller.borrow_mut();
+                if snapshot.search_gen < state.search_gen {
+                    return;
+                }
+                state.apply_snapshot(snapshot);
+                if let SelectionUpdate::Set(note_opt) = selection {
+                    let should_skip = note_opt.as_ref().is_some_and(|loaded| {
+                        state
+                            .pending_save
+                            .as_ref()
+                            .is_some_and(|p| p.id == loaded.id)
+                    });
+                    if !should_skip {
+                        state.set_selected_note_in_ui(note_opt, false);
+                    }
+                }
+            }
+            WorkerEvent::NoteLoaded { note } => {
+                let mut state = controller.borrow_mut();
+                if let Some(ref loaded) = note
+                    && state
+                        .pending_save
+                        .as_ref()
+                        .is_some_and(|p| p.id == loaded.id)
+                {
+                    return;
+                }
+                state.set_selected_note_in_ui(note, false);
+                state.sync_note_list_model();
+            }
+            WorkerEvent::NoteCreated { note, snapshot } => {
+                let mut state = controller.borrow_mut();
+                state.apply_snapshot(snapshot);
+                state.set_selected_note_in_ui(Some(note), true);
+            }
+            WorkerEvent::NoteSaved {
+                note,
+                revision,
+                snapshot,
+            } => {
+                let mut state = controller.borrow_mut();
+                if snapshot.search_gen >= state.search_gen {
+                    state.apply_snapshot(snapshot);
+                }
+                let is_current = state
+                    .selected_note
+                    .as_ref()
+                    .is_some_and(|cur| cur.id == note.id);
+                if is_current {
+                    state.selected_note = Some(note.clone());
+                    if let Some(ui) = state.ui_weak.upgrade() {
+                        ui.set_editor_meta_timestamp(format_editor_meta_timestamp(&note).into());
+                        if revision >= state.edit_revision && state.pending_save.is_none() {
+                            ui.set_editor_save_status("Saved".into());
+                        }
+                    }
+                }
+                state.sync_note_list_model();
+            }
+            WorkerEvent::FoldersUpdated { folders, counts } => {
+                let mut state = controller.borrow_mut();
+                state.folders = folders;
+                state.counts = counts;
+                state.sync_sidebar_ui();
+                state.sync_editor_folder_label();
+            }
+            WorkerEvent::FolderDeleted {
+                deleted_id,
+                snapshot,
+                selected_note,
+            } => {
+                let mut state = controller.borrow_mut();
+                if state.filter == CollectionFilter::Folder(deleted_id) {
+                    state.filter = CollectionFilter::AllNotes;
+                }
+                state.apply_snapshot(snapshot);
+                state.set_selected_note_in_ui(selected_note, false);
+            }
+            WorkerEvent::Error { message } => {
+                Self::show_toast(controller, message);
+            }
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Rich-Text Canvas Bridge
+    // -------------------------------------------------------------------------
+
+    fn on_canvas_resized(&mut self, width: f32, height: f32) {
+        if width < 10.0 || height < 10.0 {
+            return;
+        }
+        let scale = self
+            .ui_weak
+            .upgrade()
+            .map_or(1.0, |ui| ui.window().scale_factor());
+        if self.editor.set_viewport(width, height, scale) {
+            self.render_canvas(true);
+        }
+    }
+
+    fn on_canvas_focus_changed(controller: &Rc<RefCell<Self>>, focused: bool) {
+        let mut state = controller.borrow_mut();
+        state.editor_focused = focused;
+        if state.editor.set_focused(focused) {
+            state.render_canvas(false);
+        }
+
+        if focused && !state.editor.is_read_only() {
+            Self::restart_caret_blink_locked(controller, &mut state);
+        } else {
+            state.caret_blink_timer.stop();
+        }
+    }
+
+    fn restart_caret_blink_locked(controller: &Rc<RefCell<Self>>, state: &mut Self) {
+        let ctrl_weak = Rc::downgrade(controller);
+        state.caret_blink_timer.start(
+            TimerMode::Repeated,
+            Duration::from_millis(CARET_BLINK_MS),
+            move || {
+                if let Some(ctrl_rc) = ctrl_weak.upgrade() {
+                    let mut st = ctrl_rc.borrow_mut();
+                    if st.editor.blink_caret() {
+                        st.render_canvas(false);
+                    }
+                }
+            },
+        );
+    }
+
+    fn on_canvas_pointer_down(controller: &Rc<RefCell<Self>>, x: f32, y: f32, shift: bool) {
+        let mut state = controller.borrow_mut();
+        if state.selected_note.is_none() {
+            return;
+        }
+        let outcome = state.editor.pointer_down(x, y, shift, Instant::now());
+        if outcome.needs_render {
+            state.render_canvas(false);
+        }
+        if state.editor_focused && !state.editor.is_read_only() {
+            Self::restart_caret_blink_locked(controller, &mut state);
+        }
+    }
+
+    fn on_canvas_pointer_move(&mut self, x: f32, y: f32) {
+        let outcome = self.editor.pointer_move(x, y);
+        if outcome.needs_render || outcome.scroll_changed {
+            self.render_canvas(false);
+        }
+    }
+
+    fn on_canvas_scroll(&mut self, delta_y: f32) {
+        if self.editor.scroll_by(delta_y) {
+            self.render_canvas(false);
+        }
+    }
+
+    fn on_canvas_set_scroll(&mut self, y: f32) {
+        if self.editor.set_scroll_y(y) {
+            self.render_canvas(false);
+        }
+    }
+
+    fn on_canvas_key_pressed(
+        controller: &Rc<RefCell<Self>>,
+        raw_text: &str,
+        mods: KeyModifiers,
+    ) -> bool {
+        let Some(editor_key) = translate_slint_key(raw_text) else {
+            return false;
+        };
+
+        let (outcome, should_schedule_autosave) = {
+            let mut state = controller.borrow_mut();
+            if state.selected_note.is_none() {
+                return false;
+            }
+
+            let Self {
+                editor, clipboard, ..
+            } = &mut *state;
+
+            let outcome = editor.key_pressed(
+                &editor_key,
+                mods,
+                || clipboard.get_text(),
+                Instant::now(),
+            );
+
+            if let Some(ref clip_text) = outcome.clipboard_write {
+                clipboard.set_text(clip_text);
+            }
+
+            if outcome.needs_render || outcome.scroll_changed {
+                state.render_canvas(false);
+            }
+
+            if outcome.consumed && state.editor_focused && !state.editor.is_read_only() {
+                Self::restart_caret_blink_locked(controller, &mut state);
+            }
+
+            (outcome.clone(), outcome.doc_changed)
+        };
+
+        if should_schedule_autosave {
+            Self::on_editor_document_mutated(controller);
+        }
+
+        outcome.consumed
+    }
+
+    fn on_editor_document_mutated(controller: &Rc<RefCell<Self>>) {
+        let mut state = controller.borrow_mut();
+        let Some(ref active) = state.selected_note else {
+            return;
+        };
+        if active.deleted_at.is_some() || active.is_locked {
+            return;
+        }
+
+        let note_id = active.id;
+        let doc_clone = state.editor.document().clone();
+        let meta = doc_clone.extract_metadata();
+        state.edit_revision += 1;
+        let rev = state.edit_revision;
+
+        if let Some(ui) = state.ui_weak.upgrade() {
+            ui.set_editor_word_count(meta.word_count as i32);
+            ui.set_editor_char_count(meta.char_count as i32);
+            ui.set_editor_save_status("Saving…".into());
+        }
+
+        state.pending_save = Some(PendingSave {
+            id: note_id,
+            doc: doc_clone,
+            revision: rev,
+        });
+
+        let ctrl_weak = Rc::downgrade(controller);
+        state.autosave_timer.start(
+            TimerMode::SingleShot,
+            Duration::from_millis(AUTOSAVE_DEBOUNCE_MS),
+            move || {
+                if let Some(ctrl_rc) = ctrl_weak.upgrade() {
+                    ctrl_rc.borrow_mut().flush_pending_save();
+                }
+            },
+        );
+    }
+
+    fn sync_canvas_viewport_from_ui(&mut self) {
+        if let Some(ui) = self.ui_weak.upgrade() {
+            let w = ui.get_canvas_width();
+            let h = ui.get_canvas_height();
+            let scale = ui.window().scale_factor();
+            if w >= 10.0 && h >= 10.0 {
+                let _ = self.editor.set_viewport(w, h, scale);
+            }
+        }
+    }
+
+    fn render_canvas(&mut self, force: bool) {
+        self.sync_canvas_viewport_from_ui();
+        let Some(frame) = self.editor.render(force) else {
+            return;
+        };
+        let metrics = self.editor.scroll_metrics();
+        if let Some(ui) = self.ui_weak.upgrade() {
+            let mut buf = SharedPixelBuffer::<Rgba8Pixel>::new(frame.width, frame.height);
+            buf.make_mut_bytes().copy_from_slice(&frame.rgba_bytes);
+            ui.set_canvas_image(Image::from_rgba8(buf));
+            ui.set_canvas_scroll_y(metrics.scroll_y);
+            ui.set_canvas_content_height(metrics.content_height);
+            ui.set_canvas_viewport_height(metrics.viewport_height);
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // App State & Navigation Actions
+    // -------------------------------------------------------------------------
+
+    fn show_toast(controller: &Rc<RefCell<Self>>, message: String) {
+        let state = controller.borrow();
+        if let Some(ui) = state.ui_weak.upgrade() {
+            ui.set_toast_message(message.into());
+        }
+        let weak = state.ui_weak.clone();
+        state.toast_timer.start(
+            TimerMode::SingleShot,
+            Duration::from_millis(TOAST_DURATION_MS),
+            move || {
+                if let Some(ui) = weak.upgrade() {
+                    ui.set_toast_message(SharedString::new());
+                }
+            },
+        );
+    }
+
+    fn apply_config_to_ui(&mut self) {
+        let dark = self.config.theme.is_dark();
+        if let Some(ui) = self.ui_weak.upgrade() {
+            ui.global::<Theme>().set_dark(dark);
+            ui.set_sidebar_collapsed(self.config.sidebar_collapsed);
+            ui.set_sort_order_index(self.config.sort_order.as_index());
+            ui.set_sort_order_label(self.config.sort_order.label().into());
+            ui.set_show_word_count(self.config.show_word_count);
+        }
+        if self.editor.set_dark_mode(dark) && self.selected_note.is_some() {
+            self.render_canvas(true);
+        }
+    }
+
+    fn save_config(&self) {
+        self.worker.send(WorkerCommand::SaveConfig(self.config.clone()));
+    }
+
+    fn toggle_sidebar(&mut self) {
+        self.config.sidebar_collapsed = !self.config.sidebar_collapsed;
+        if let Some(ui) = self.ui_weak.upgrade() {
+            ui.set_sidebar_collapsed(self.config.sidebar_collapsed);
+        }
+        self.save_config();
+    }
+
+    fn toggle_theme(&mut self) {
+        self.config.theme = self.config.theme.toggle();
+        let dark = self.config.theme.is_dark();
+        if let Some(ui) = self.ui_weak.upgrade() {
+            ui.global::<Theme>().set_dark(dark);
+        }
+        if self.editor.set_dark_mode(dark) && self.selected_note.is_some() {
+            self.render_canvas(true);
+        }
+        self.save_config();
+    }
+
+    fn toggle_word_count(&mut self) {
+        self.config.show_word_count = !self.config.show_word_count;
+        if let Some(ui) = self.ui_weak.upgrade() {
+            ui.set_show_word_count(self.config.show_word_count);
+        }
+        self.save_config();
+    }
+
+    fn set_filter(&mut self, filter: CollectionFilter) {
+        if self.filter == filter {
+            return;
+        }
+        self.flush_pending_save();
+        self.filter = filter;
+        self.search_gen += 1;
+        self.sync_sidebar_ui();
+        self.worker.send(WorkerCommand::RefreshView {
+            filter: self.filter,
+            sort_order: self.config.sort_order,
+            search_query: self.search_query.clone(),
+            search_gen: self.search_gen,
+            preferred_note_id: self.selected_note.as_ref().map(|n| n.id),
+            load_selected_note: true,
+        });
+    }
+
+    fn set_sort_order(&mut self, order: SortOrder) {
+        if self.config.sort_order == order {
+            return;
+        }
+        self.config.sort_order = order;
+        if let Some(ui) = self.ui_weak.upgrade() {
+            ui.set_sort_order_index(order.as_index());
+            ui.set_sort_order_label(order.label().into());
+        }
+        self.save_config();
+        self.search_gen += 1;
+        self.worker.send(WorkerCommand::RefreshView {
+            filter: self.filter,
+            sort_order: self.config.sort_order,
+            search_query: self.search_query.clone(),
+            search_gen: self.search_gen,
+            preferred_note_id: self.selected_note.as_ref().map(|n| n.id),
+            load_selected_note: false,
+        });
+    }
+
+    fn schedule_search(controller: &Rc<RefCell<Self>>, query: String) {
+        let mut state = controller.borrow_mut();
+        state.search_query = query;
+        state.search_gen += 1;
+        let generation = state.search_gen;
+
+        let ctrl_weak = Rc::downgrade(controller);
+        state.search_timer.start(
+            TimerMode::SingleShot,
+            Duration::from_millis(SEARCH_DEBOUNCE_MS),
+            move || {
+                let Some(ctrl_rc) = ctrl_weak.upgrade() else {
+                    return;
+                };
+                let mut st = ctrl_rc.borrow_mut();
+                if st.search_gen != generation {
+                    return;
+                }
+                st.flush_pending_save();
+                st.worker.send(WorkerCommand::RefreshView {
+                    filter: st.filter,
+                    sort_order: st.config.sort_order,
+                    search_query: st.search_query.clone(),
+                    search_gen: st.search_gen,
+                    preferred_note_id: st.selected_note.as_ref().map(|n| n.id),
+                    load_selected_note: true,
+                });
+            },
+        );
+    }
+
+    fn create_note(&mut self) {
+        self.flush_pending_save();
+
+        let target_folder = match self.filter {
+            CollectionFilter::Folder(fid) => Some(fid),
+            CollectionFilter::RecentlyDeleted => {
+                self.filter = CollectionFilter::AllNotes;
+                None
+            }
+            CollectionFilter::AllNotes | CollectionFilter::Pinned => None,
+        };
+
+        if !self.search_query.is_empty() {
+            self.search_query.clear();
+            if let Some(ui) = self.ui_weak.upgrade() {
+                ui.set_search_query(SharedString::new());
+            }
+        }
+
+        if self.filter == CollectionFilter::Pinned {
+            self.filter = CollectionFilter::AllNotes;
+        }
+
+        self.search_gen += 1;
+        self.sync_sidebar_ui();
+        self.worker.send(WorkerCommand::CreateNote {
+            folder_id: target_folder,
+            filter: self.filter,
+            sort_order: self.config.sort_order,
+            search_query: self.search_query.clone(),
+            search_gen: self.search_gen,
+        });
+    }
+
+    fn select_note(&mut self, id: NoteId) {
+        if self.selected_note.as_ref().is_some_and(|n| n.id == id) {
+            return;
+        }
+        self.flush_pending_save();
+        self.worker.send(WorkerCommand::SelectNote { id });
+    }
+
+    fn flush_pending_save(&mut self) {
+        self.autosave_timer.stop();
+        let Some(pending) = self.pending_save.take() else {
+            return;
+        };
+        self.worker.send(WorkerCommand::SaveNote {
+            id: pending.id,
+            doc: pending.doc,
+            revision: pending.revision,
+            filter: self.filter,
+            sort_order: self.config.sort_order,
+            search_query: self.search_query.clone(),
+            search_gen: self.search_gen,
+        });
+    }
+
+    fn toggle_pin_selected(&mut self) {
+        self.flush_pending_save();
+        let Some(ref note) = self.selected_note else {
+            return;
+        };
+        if note.deleted_at.is_some() {
+            return;
+        }
+        let id = note.id;
+        let next_pinned = !note.is_pinned;
+        self.search_gen += 1;
+        self.worker.send(WorkerCommand::TogglePin {
+            id,
+            pinned: next_pinned,
+            filter: self.filter,
+            sort_order: self.config.sort_order,
+            search_query: self.search_query.clone(),
+            search_gen: self.search_gen,
+        });
+    }
+
+    fn soft_delete_selected(&mut self) {
+        self.flush_pending_save();
+        let Some(ref note) = self.selected_note else {
+            return;
+        };
+        if note.deleted_at.is_some() {
+            return;
+        }
+        let id = note.id;
+        self.search_gen += 1;
+        self.worker.send(WorkerCommand::SoftDeleteNote {
+            id,
+            filter: self.filter,
+            sort_order: self.config.sort_order,
+            search_query: self.search_query.clone(),
+            search_gen: self.search_gen,
+        });
+    }
+
+    fn restore_selected(&mut self) {
+        let Some(ref note) = self.selected_note else {
+            return;
+        };
+        if note.deleted_at.is_none() {
+            return;
+        }
+        let id = note.id;
+        self.search_gen += 1;
+        self.worker.send(WorkerCommand::RestoreNote {
+            id,
+            filter: self.filter,
+            sort_order: self.config.sort_order,
+            search_query: self.search_query.clone(),
+            search_gen: self.search_gen,
+        });
+    }
+
+    fn prompt_permanent_delete_selected(&mut self) {
+        let Some(ref note) = self.selected_note else {
+            return;
+        };
+        self.confirm_action = Some(ConfirmAction::PermanentlyDeleteNote { id: note.id });
+        if let Some(ui) = self.ui_weak.upgrade() {
+            ui.set_confirm_dialog_title("Delete Note Permanently?".into());
+            ui.set_confirm_dialog_message(
+                format!(
+                    "\"{}\" will be permanently erased and cannot be recovered.",
+                    note.title
+                )
+                .into(),
+            );
+            ui.set_confirm_dialog_label("Delete Forever".into());
+            ui.set_confirm_dialog_open(true);
+        }
+    }
+
+    fn prompt_empty_trash(&mut self) {
+        if self.counts.recently_deleted == 0 {
+            return;
+        }
+        self.confirm_action = Some(ConfirmAction::EmptyRecentlyDeleted);
+        if let Some(ui) = self.ui_weak.upgrade() {
+            ui.set_confirm_dialog_title("Empty Recently Deleted?".into());
+            ui.set_confirm_dialog_message(
+                format!(
+                    "All {} notes in Recently Deleted will be permanently erased.",
+                    self.counts.recently_deleted
+                )
+                .into(),
+            );
+            ui.set_confirm_dialog_label("Empty Trash".into());
+            ui.set_confirm_dialog_open(true);
+        }
+    }
+
+    fn prompt_delete_folder(&mut self, id: FolderId, name: &str) {
+        self.confirm_action = Some(ConfirmAction::DeleteFolder { id });
+        if let Some(ui) = self.ui_weak.upgrade() {
+            ui.set_confirm_dialog_title(format!("Delete Folder \"{name}\"?").into());
+            ui.set_confirm_dialog_message(
+                "This folder and any subfolders will be removed. Notes inside will be moved safely to Recently Deleted for 30 days."
+                    .into(),
+            );
+            ui.set_confirm_dialog_label("Delete Folder".into());
+            ui.set_confirm_dialog_open(true);
+        }
+    }
+
+    fn execute_confirm_action(&mut self) {
+        let action = self.confirm_action.take();
+        self.close_confirm_dialog();
+        let Some(action) = action else {
+            return;
+        };
+
+        self.flush_pending_save();
+        self.search_gen += 1;
+
+        match action {
+            ConfirmAction::DeleteFolder { id } => {
+                self.worker.send(WorkerCommand::DeleteFolder {
+                    id,
+                    active_filter: self.filter,
+                    sort_order: self.config.sort_order,
+                    search_query: self.search_query.clone(),
+                    search_gen: self.search_gen,
+                });
+            }
+            ConfirmAction::PermanentlyDeleteNote { id } => {
+                self.worker.send(WorkerCommand::PermanentlyDeleteNote {
+                    id,
+                    filter: self.filter,
+                    sort_order: self.config.sort_order,
+                    search_query: self.search_query.clone(),
+                    search_gen: self.search_gen,
+                });
+            }
+            ConfirmAction::EmptyRecentlyDeleted => {
+                self.worker.send(WorkerCommand::EmptyRecentlyDeleted {
+                    filter: self.filter,
+                    sort_order: self.config.sort_order,
+                    search_query: self.search_query.clone(),
+                    search_gen: self.search_gen,
+                });
+            }
+        }
+    }
+
+    fn close_confirm_dialog(&mut self) {
+        self.confirm_action = None;
+        if let Some(ui) = self.ui_weak.upgrade() {
+            ui.set_confirm_dialog_open(false);
+        }
+    }
+
+    fn open_new_folder_dialog(&mut self, parent_id: Option<FolderId>) {
+        let title = if let Some(pid) = parent_id {
+            let parent_name = self
+                .folders
+                .iter()
+                .find(|f| f.folder.id == pid)
+                .map_or("Folder", |f| f.folder.name.as_str());
+            format!("New Subfolder in {parent_name}")
+        } else {
+            "New Folder".to_string()
+        };
+
+        self.folder_dialog_mode = Some(FolderDialogMode::Create { parent_id });
+        if let Some(ui) = self.ui_weak.upgrade() {
+            ui.set_folder_dialog_title(title.into());
+            ui.set_folder_dialog_confirm_label("Create".into());
+            ui.set_folder_dialog_value(SharedString::new());
+            ui.set_folder_dialog_error(SharedString::new());
+            ui.set_folder_dialog_open(true);
+            ui.invoke_focus_folder_dialog_input();
+        }
+    }
+
+    fn open_rename_folder_dialog(&mut self, id: FolderId, current_name: String) {
+        self.folder_dialog_mode = Some(FolderDialogMode::Rename { id });
+        if let Some(ui) = self.ui_weak.upgrade() {
+            ui.set_folder_dialog_title("Rename Folder".into());
+            ui.set_folder_dialog_confirm_label("Save".into());
+            ui.set_folder_dialog_value(current_name.into());
+            ui.set_folder_dialog_error(SharedString::new());
+            ui.set_folder_dialog_open(true);
+            ui.invoke_focus_folder_dialog_input();
+        }
+    }
+
+    fn submit_folder_dialog(&mut self, raw_name: &str) {
+        let trimmed = raw_name.trim().to_string();
+        if trimmed.is_empty() {
+            if let Some(ui) = self.ui_weak.upgrade() {
+                ui.set_folder_dialog_error("Please enter a folder name.".into());
+            }
+            return;
+        }
+
+        let mode = self.folder_dialog_mode.take();
+        self.close_folder_dialog();
+
+        match mode {
+            Some(FolderDialogMode::Create { parent_id }) => {
+                self.worker.send(WorkerCommand::CreateFolder {
+                    name: trimmed,
+                    parent_id,
+                });
+            }
+            Some(FolderDialogMode::Rename { id }) => {
+                self.worker
+                    .send(WorkerCommand::RenameFolder { id, name: trimmed });
+            }
+            None => {}
+        }
+    }
+
+    fn close_folder_dialog(&mut self) {
+        self.folder_dialog_mode = None;
+        if let Some(ui) = self.ui_weak.upgrade() {
+            ui.set_folder_dialog_open(false);
+            ui.set_folder_dialog_error(SharedString::new());
+        }
+    }
+
+    fn open_move_note_dialog(&mut self) {
+        let Some(ref note) = self.selected_note else {
+            return;
+        };
+        if note.deleted_at.is_some() {
+            return;
+        }
+
+        let mut rows = Vec::with_capacity(self.folders.len() + 1);
+        rows.push(MoveTargetRow {
+            id: SharedString::new(),
+            name: "All Notes (No Folder)".into(),
+            depth: 0,
+            is_current: note.folder_id.is_none(),
+        });
+        for item in &self.folders {
+            rows.push(MoveTargetRow {
+                id: item.folder.id.to_string().into(),
+                name: item.folder.name.clone().into(),
+                depth: (item.depth + 1) as i32,
+                is_current: note.folder_id == Some(item.folder.id),
+            });
+        }
+
+        if let Some(ui) = self.ui_weak.upgrade() {
+            ui.set_move_targets(ModelRc::from(Rc::new(VecModel::from(rows))));
+            ui.set_move_dialog_open(true);
+        }
+    }
+
+    fn move_selected_note(&mut self, folder_id: Option<FolderId>) {
+        self.close_move_note_dialog();
+        self.flush_pending_save();
+        let Some(ref note) = self.selected_note else {
+            return;
+        };
+        if note.folder_id == folder_id {
+            return;
+        }
+        let id = note.id;
+        self.search_gen += 1;
+        self.worker.send(WorkerCommand::MoveNote {
+            id,
+            folder_id,
+            filter: self.filter,
+            sort_order: self.config.sort_order,
+            search_query: self.search_query.clone(),
+            search_gen: self.search_gen,
+        });
+    }
+
+    fn close_move_note_dialog(&self) {
+        if let Some(ui) = self.ui_weak.upgrade() {
+            ui.set_move_dialog_open(false);
+        }
+    }
+
+    fn apply_snapshot(&mut self, snapshot: ViewSnapshot) {
+        self.counts = snapshot.counts;
+        self.folders = snapshot.folders;
+        self.notes = snapshot.notes;
+        self.sync_sidebar_ui();
+        self.sync_note_list_model();
+    }
+
+    fn sync_sidebar_ui(&self) {
+        let Some(ui) = self.ui_weak.upgrade() else {
+            return;
+        };
+
+        let (active_nav, collection_title) = match self.filter {
+            CollectionFilter::AllNotes => ("all", "All Notes".to_string()),
+            CollectionFilter::Pinned => ("pinned", "Pinned".to_string()),
+            CollectionFilter::RecentlyDeleted => ("deleted", "Recently Deleted".to_string()),
+            CollectionFilter::Folder(fid) => {
+                let name = self
+                    .folders
+                    .iter()
+                    .find(|f| f.folder.id == fid)
+                    .map_or_else(|| "Folder".to_string(), |f| f.folder.name.clone());
+                ("folder", name)
+            }
+        };
+
+        ui.set_active_nav(active_nav.into());
+        ui.set_collection_title(collection_title.into());
+        ui.set_collection_note_count(self.notes.len() as i32);
+        ui.set_all_count(self.counts.all_notes as i32);
+        ui.set_pinned_count(self.counts.pinned as i32);
+        ui.set_deleted_count(self.counts.recently_deleted as i32);
+
+        let folder_rows: Vec<FolderRow> = self
+            .folders
+            .iter()
+            .map(|item| FolderRow {
+                id: item.folder.id.to_string().into(),
+                name: item.folder.name.clone().into(),
+                depth: item.depth as i32,
+                note_count: item.note_count as i32,
+                selected: self.filter == CollectionFilter::Folder(item.folder.id),
+            })
+            .collect();
+
+        ui.set_folders(ModelRc::from(Rc::new(VecModel::from(folder_rows))));
+    }
+
+    fn sync_note_list_model(&self) {
+        let Some(ui) = self.ui_weak.upgrade() else {
+            return;
+        };
+
+        let now = Utc::now();
+        let in_deleted = matches!(self.filter, CollectionFilter::RecentlyDeleted);
+        let show_folder_badge = matches!(
+            self.filter,
+            CollectionFilter::AllNotes | CollectionFilter::Pinned
+        );
+        let selected_id = self.selected_note.as_ref().map(|n| n.id);
+
+        let mut last_section: Option<String> = None;
+        let mut rows = Vec::with_capacity(self.notes.len());
+
+        for summary in &self.notes {
+            let section = if self.search_query.trim().is_empty() {
+                classify_note_group(summary, now, self.config.sort_order, in_deleted)
+            } else {
+                "Top Hits".to_string()
+            };
+
+            let section_header = if last_section.as_deref() == Some(section.as_str()) {
+                String::new()
+            } else {
+                last_section = Some(section.clone());
+                section
+            };
+
+            let ts_ref = match self.config.sort_order {
+                SortOrder::DateCreated => summary.created_at,
+                SortOrder::DateEdited | SortOrder::Title => summary.updated_at,
+            };
+
+            rows.push(NoteRow {
+                id: summary.id.to_string().into(),
+                title: summary.title.clone().into(),
+                snippet: summary.snippet.clone().into(),
+                timestamp: format_note_timestamp(ts_ref, now).into(),
+                folder_name: if show_folder_badge {
+                    summary.folder_name.clone().unwrap_or_default().into()
+                } else {
+                    SharedString::new()
+                },
+                section_header: section_header.into(),
+                is_pinned: summary.is_pinned,
+                is_locked: summary.is_locked,
+                selected: selected_id == Some(summary.id),
+            });
+        }
+
+        ui.set_collection_note_count(rows.len() as i32);
+        ui.set_notes(ModelRc::from(Rc::new(VecModel::from(rows))));
+    }
+
+    fn set_selected_note_in_ui(&mut self, note: Option<Note>, focus_canvas: bool) {
+        self.selected_note = note;
+        let Some(ui) = self.ui_weak.upgrade() else {
+            return;
+        };
+
+        if let Some(ref note) = self.selected_note {
+            let doc = note.document.clone().unwrap_or_default();
+            let read_only = note.deleted_at.is_some() || note.is_locked;
+            self.editor.load_document(doc, read_only);
+
+            ui.set_has_selected_note(true);
+            ui.set_selected_note_pinned(note.is_pinned);
+            ui.set_selected_note_deleted(note.deleted_at.is_some());
+            ui.set_editor_meta_timestamp(format_editor_meta_timestamp(note).into());
+            ui.set_editor_word_count(note.word_count as i32);
+            ui.set_editor_char_count(note.char_count as i32);
+            ui.set_editor_save_status(if note.deleted_at.is_some() {
+                SharedString::new()
+            } else {
+                "Saved".into()
+            });
+            self.sync_editor_folder_label();
+            self.sync_note_list_model();
+            self.render_canvas(true);
+
+            if focus_canvas {
+                ui.invoke_focus_editor_canvas();
+            }
+        } else {
+            self.caret_blink_timer.stop();
+            self.editor.load_document(Document::empty(), true);
+            ui.set_has_selected_note(false);
+            ui.set_selected_note_pinned(false);
+            ui.set_selected_note_deleted(false);
+            ui.set_editor_meta_timestamp(SharedString::new());
+            ui.set_editor_folder_name(SharedString::new());
+            ui.set_editor_word_count(0);
+            ui.set_editor_char_count(0);
+            ui.set_editor_save_status(SharedString::new());
+            self.sync_note_list_model();
+        }
+    }
+
+    fn sync_editor_folder_label(&self) {
+        let Some(ui) = self.ui_weak.upgrade() else {
+            return;
+        };
+        let folder_names: HashMap<FolderId, &str> = self
+            .folders
+            .iter()
+            .map(|f| (f.folder.id, f.folder.name.as_str()))
+            .collect();
+        let label = self
+            .selected_note
+            .as_ref()
+            .and_then(|n| n.folder_id)
+            .and_then(|fid| folder_names.get(&fid).copied())
+            .unwrap_or("");
+        ui.set_editor_folder_name(label.into());
+    }
+}
+
+fn translate_slint_key(raw: &str) -> Option<EditorKey> {
+    if raw.is_empty() {
+        return None;
+    }
+
+    let mut chars = raw.chars();
+    let first = chars.next()?;
+    if chars.next().is_none() {
+        if first == char::from(Key::LeftArrow) {
+            return Some(EditorKey::Left);
+        }
+        if first == char::from(Key::RightArrow) {
+            return Some(EditorKey::Right);
+        }
+        if first == char::from(Key::UpArrow) {
+            return Some(EditorKey::Up);
+        }
+        if first == char::from(Key::DownArrow) {
+            return Some(EditorKey::Down);
+        }
+        if first == char::from(Key::Home) {
+            return Some(EditorKey::Home);
+        }
+        if first == char::from(Key::End) {
+            return Some(EditorKey::End);
+        }
+        if first == char::from(Key::PageUp) {
+            return Some(EditorKey::PageUp);
+        }
+        if first == char::from(Key::PageDown) {
+            return Some(EditorKey::PageDown);
+        }
+        if first == char::from(Key::Backspace) {
+            return Some(EditorKey::Backspace);
+        }
+        if first == char::from(Key::Delete) {
+            return Some(EditorKey::Delete);
+        }
+        if first == char::from(Key::Return) || first == '\r' || first == '\n' {
+            return Some(EditorKey::Enter);
+        }
+        if first == char::from(Key::Tab) || first == '\t' {
+            return Some(EditorKey::Tab);
+        }
+        if first == char::from(Key::Escape) {
+            return None;
+        }
+    }
+
+    Some(EditorKey::Text(raw.to_string()))
+}
+
+fn format_editor_meta_timestamp(note: &Note) -> String {
+    let local_dt = note.updated_at.with_timezone(&Local);
+    if note.deleted_at.is_some() {
+        local_dt
+            .format("Deleted · Last edited %b %-d, %Y at %H:%M")
+            .to_string()
+    } else {
+        local_dt.format("Edited %b %-d, %Y at %H:%M").to_string()
+    }
+}

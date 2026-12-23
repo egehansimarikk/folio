@@ -1,0 +1,29 @@
+[package]
+name = "folio-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "folio"
+path = "src/main.rs"
+
+[dependencies]
+arboard.workspace = true
+chrono.workspace = true
+crossbeam-channel.workspace = true
+folio-core = { path = "../folio-core" }
+folio-editor = { path = "../folio-editor" }
+folio-storage = { path = "../folio-storage" }
+slint.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[build-dependencies]
+slint-build.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

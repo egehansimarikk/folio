@@ -1,0 +1,292 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme, FolderRow } from "theme.slint";
+import {
+    AllNotesIcon,
+    PinIcon,
+    TrashIcon,
+    FolderIcon,
+    PlusIcon,
+    EditIcon,
+    IconButton,
+} from "icons.slint";
+
+component NavItem inherits Rectangle {
+    in property <string> label;
+    in property <int> count;
+    in property <bool> selected;
+    in property <bool> muted-icon: false;
+    callback clicked();
+
+    height: 34px;
+    border-radius: Theme.radius-md;
+    background: selected ? Theme.bg-selected-nav
+              : ta.has-hover ? Theme.bg-hover
+              : transparent;
+
+    animate background { duration: 110ms; easing: ease-out; }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 9px;
+        alignment: stretch;
+
+        Rectangle {
+            width: 18px;
+            height: parent.height;
+            @children
+        }
+
+        Text {
+            text: root.label;
+            color: Theme.text-primary;
+            font-size: 13.5px;
+            font-weight: selected ? 600 : 400;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+
+        Text {
+            text: root.count;
+            color: selected ? Theme.text-primary : Theme.text-tertiary;
+            font-size: 12px;
+            font-weight: 500;
+            vertical-alignment: center;
+        }
+    }
+}
+
+export component Sidebar inherits Rectangle {
+    in property <bool> collapsed: false;
+    in property <string> active-nav: "all"; // "all" | "pinned" | "deleted" | "folder"
+    in property <int> all-count: 0;
+    in property <int> pinned-count: 0;
+    in property <int> deleted-count: 0;
+    in property <[FolderRow]> folders: [];
+
+    callback select-all();
+    callback select-pinned();
+    callback select-deleted();
+    callback select-folder(string);
+    callback request-new-folder(string);   // parent folder id or "" for root
+    callback request-rename-folder(string, string); // id, current name
+    callback request-delete-folder(string, string); // id, name
+
+    width: collapsed ? 0px : 232px;
+    clip: true;
+    background: Theme.bg-sidebar;
+
+    animate width { duration: 160ms; easing: ease-out; }
+
+    HorizontalLayout {
+        x: 0px;
+        y: 0px;
+        width: 232px;
+        height: root.height;
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            padding-top: 10px;
+            padding-bottom: 10px;
+            padding-left: 10px;
+            padding-right: 10px;
+            spacing: 4px;
+
+            // Built-in Apple-Notes-style collections
+            NavItem {
+                label: "All Notes";
+                count: root.all-count;
+                selected: root.active-nav == "all";
+                clicked => { root.select-all(); }
+
+                AllNotesIcon {
+                    size: 15px;
+                    icon-color: root.active-nav == "all" ? Theme.accent : Theme.text-secondary;
+                }
+            }
+
+            NavItem {
+                label: "Pinned";
+                count: root.pinned-count;
+                selected: root.active-nav == "pinned";
+                clicked => { root.select-pinned(); }
+
+                PinIcon {
+                    size: 15px;
+                    filled: root.active-nav == "pinned";
+                    icon-color: root.active-nav == "pinned" ? Theme.accent : Theme.text-secondary;
+                }
+            }
+
+            NavItem {
+                label: "Recently Deleted";
+                count: root.deleted-count;
+                selected: root.active-nav == "deleted";
+                clicked => { root.select-deleted(); }
+
+                TrashIcon {
+                    size: 15px;
+                    icon-color: root.active-nav == "deleted" ? Theme.danger : Theme.text-secondary;
+                }
+            }
+
+            // Section divider + Folders header
+            Rectangle { height: 10px; }
+
+            HorizontalLayout {
+                height: 28px;
+                padding-left: 8px;
+                padding-right: 2px;
+                alignment: space-between;
+
+                Text {
+                    text: "FOLDERS";
+                    color: Theme.text-tertiary;
+                    font-size: 11px;
+                    font-weight: 700;
+                    letter-spacing: 0.7px;
+                    vertical-alignment: center;
+                }
+
+                IconButton {
+                    btn-size: 24px;
+                    clicked => { root.request-new-folder(""); }
+
+                    PlusIcon {
+                        size: 14px;
+                        icon-color: Theme.text-secondary;
+                    }
+                }
+            }
+
+            // Nested folders list
+            if root.folders.length == 0: Rectangle {
+                height: 54px;
+                VerticalLayout {
+                    padding-left: 8px;
+                    padding-right: 8px;
+                    alignment: center;
+                    Text {
+                        text: "Organize notes with folders and nested subfolders.";
+                        color: Theme.text-tertiary;
+                        font-size: 12px;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+
+            if root.folders.length > 0: ScrollView {
+                vertical-stretch: 1;
+
+                VerticalLayout {
+                    spacing: 2px;
+                    alignment: start;
+
+                    for folder in root.folders: folder-row := Rectangle {
+                        height: 32px;
+                        border-radius: Theme.radius-md;
+                        background: folder.selected ? Theme.bg-selected-nav
+                                  : row-ta.has-hover ? Theme.bg-hover
+                                  : transparent;
+
+                        animate background { duration: 110ms; easing: ease-out; }
+
+                        row-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.select-folder(folder.id); }
+                        }
+
+                        HorizontalLayout {
+                            padding-left: 10px + (folder.depth * 14px);
+                            padding-right: 6px;
+                            spacing: 7px;
+                            alignment: stretch;
+
+                            Rectangle {
+                                width: 16px;
+                                height: parent.height;
+                                FolderIcon {
+                                    size: 15px;
+                                    icon-color: folder.selected ? Theme.accent : Theme.text-secondary;
+                                }
+                            }
+
+                            Text {
+                                text: folder.name;
+                                color: Theme.text-primary;
+                                font-size: 13px;
+                                font-weight: folder.selected ? 600 : 400;
+                                vertical-alignment: center;
+                                overflow: elide;
+                                horizontal-stretch: 1;
+                            }
+
+                            if !(row-ta.has-hover || folder.selected): Text {
+                                text: folder.note-count;
+                                color: Theme.text-tertiary;
+                                font-size: 11.5px;
+                                vertical-alignment: center;
+                            }
+
+                            if row-ta.has-hover || folder.selected: HorizontalLayout {
+                                spacing: 2px;
+                                alignment: end;
+
+                                IconButton {
+                                    btn-size: 22px;
+                                    clicked => { root.request-new-folder(folder.id); }
+                                    PlusIcon { size: 12px; icon-color: Theme.text-secondary; }
+                                }
+
+                                IconButton {
+                                    btn-size: 22px;
+                                    clicked => { root.request-rename-folder(folder.id, folder.name); }
+                                    EditIcon { size: 12px; icon-color: Theme.text-secondary; }
+                                }
+
+                                IconButton {
+                                    btn-size: 22px;
+                                    danger: true;
+                                    clicked => { root.request-delete-folder(folder.id, folder.name); }
+                                    TrashIcon { size: 12px; icon-color: Theme.danger; }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Bottom subtle footer
+            Rectangle {
+                height: 1px;
+                background: Theme.border-subtle;
+            }
+
+            HorizontalLayout {
+                height: 28px;
+                padding-left: 8px;
+                padding-right: 8px;
+                alignment: space-between;
+
+                Text {
+                    text: "Folio · Local Storage";
+                    color: Theme.text-tertiary;
+                    font-size: 11px;
+                    vertical-alignment: center;
+                }
+            }
+        }
+
+        // Right hairline divider
+        Rectangle {
+            width: 1px;
+            background: Theme.border;
+        }
+    }
+}

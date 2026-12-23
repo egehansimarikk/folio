@@ -1,0 +1,425 @@
+import { Theme } from "theme.slint";
+import { FolderIcon, RestoreIcon, TrashIcon, ComposeIcon } from "icons.slint";
+
+export component EditorPane inherits Rectangle {
+    in property <bool> has-note: false;
+    in property <bool> is-deleted: false;
+    in property <bool> shift-held: false;
+    in property <string> meta-timestamp: "";
+    in property <string> folder-name: "";
+    in property <string> save-status: "";
+    in property <bool> show-word-count: true;
+    in property <int> word-count: 0;
+    in property <int> char-count: 0;
+
+    // Rich-text canvas bindings (driven by folio-editor)
+    in property <image> canvas-image;
+    in property <length> canvas-scroll-y: 0px;
+    in property <length> canvas-content-height: 1px;
+    in property <length> canvas-viewport-height: 1px;
+
+    out property <length> canvas-width: canvas-box.width;
+    out property <length> canvas-height: canvas-box.height;
+
+    callback canvas-resized(length, length);
+    callback canvas-focus-changed(bool);
+    callback canvas-pointer-down(length, length, bool);
+    callback canvas-pointer-move(length, length);
+    callback canvas-pointer-up();
+    callback canvas-scroll(length);
+    callback canvas-set-scroll(length);
+    callback canvas-key-pressed(string, bool, bool, bool, bool) -> bool;
+
+    callback request-move-folder();
+    callback request-restore();
+    callback request-permanent-delete();
+    callback request-new-note();
+
+    public function focus-canvas() {
+        canvas-focus.focus();
+    }
+
+    background: Theme.bg-editor;
+
+    // Empty state when no note is selected
+    if !root.has-note: Rectangle {
+        VerticalLayout {
+            alignment: center;
+            spacing: 14px;
+            padding: 32px;
+
+            HorizontalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 56px;
+                    height: 56px;
+                    border-radius: 16px;
+                    background: Theme.bg-toolbar;
+                    border-width: 1px;
+                    border-color: Theme.border;
+
+                    ComposeIcon {
+                        size: 26px;
+                        icon-color: Theme.accent;
+                    }
+                }
+            }
+
+            Text {
+                text: "No Note Selected";
+                color: Theme.text-primary;
+                font-size: 18px;
+                font-weight: 600;
+                horizontal-alignment: center;
+            }
+
+            Text {
+                text: "Select a note from the list or start a fresh page.";
+                color: Theme.text-secondary;
+                font-size: 13.5px;
+                horizontal-alignment: center;
+            }
+
+            HorizontalLayout {
+                alignment: center;
+                padding-top: 4px;
+
+                Rectangle {
+                    height: 36px;
+                    border-radius: Theme.radius-md;
+                    background: create-ta.has-hover ? Theme.accent-hover : Theme.accent;
+
+                    animate background { duration: 110ms; easing: ease-out; }
+
+                    create-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.request-new-note(); }
+                    }
+
+                    HorizontalLayout {
+                        padding-left: 18px;
+                        padding-right: 18px;
+                        Text {
+                            text: "New Note";
+                            color: Theme.accent-text;
+                            font-size: 13.5px;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Active rich-text canvas workspace (visibility-driven so focus-canvas() can target canvas-focus)
+    Rectangle {
+        visible: root.has-note;
+
+        VerticalLayout {
+            x: 0px;
+            y: 0px;
+            width: root.width;
+            height: root.height;
+            spacing: 0px;
+
+            // Read-only recovery banner for Recently Deleted notes
+            if root.is-deleted: Rectangle {
+                height: 46px;
+                background: Theme.bg-banner;
+
+                HorizontalLayout {
+                    padding-left: 20px;
+                    padding-right: 16px;
+                    spacing: 12px;
+                    alignment: space-between;
+
+                    Text {
+                        text: "This note is in Recently Deleted and is read-only.";
+                        color: Theme.text-primary;
+                        font-size: 13px;
+                        font-weight: 500;
+                        vertical-alignment: center;
+                        overflow: elide;
+                        horizontal-stretch: 1;
+                    }
+
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: end;
+
+                        Rectangle {
+                            height: 28px;
+                            border-radius: Theme.radius-sm;
+                            background: restore-ta.has-hover ? Theme.accent-hover : Theme.accent;
+
+                            restore-ta := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.request-restore(); }
+                            }
+
+                            HorizontalLayout {
+                                padding-left: 10px;
+                                padding-right: 10px;
+                                spacing: 6px;
+                                alignment: center;
+
+                                RestoreIcon {
+                                    size: 13px;
+                                    icon-color: Theme.accent-text;
+                                }
+                                Text {
+                                    text: "Restore";
+                                    color: Theme.accent-text;
+                                    font-size: 12.5px;
+                                    font-weight: 600;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            height: 28px;
+                            border-radius: Theme.radius-sm;
+                            background: perm-ta.has-hover ? Theme.danger-bg : transparent;
+                            border-width: 1px;
+                            border-color: Theme.danger;
+
+                            perm-ta := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.request-permanent-delete(); }
+                            }
+
+                            HorizontalLayout {
+                                padding-left: 10px;
+                                padding-right: 10px;
+                                spacing: 5px;
+                                alignment: center;
+
+                                TrashIcon {
+                                    size: 13px;
+                                    icon-color: Theme.danger;
+                                }
+                                Text {
+                                    text: "Delete Forever";
+                                    color: Theme.danger;
+                                    font-size: 12.5px;
+                                    font-weight: 600;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Subtle Apple-Notes-style metadata header strip
+            Rectangle {
+                height: 36px;
+                background: Theme.bg-editor;
+
+                HorizontalLayout {
+                    padding-top: 8px;
+                    padding-left: 20px;
+                    padding-right: 20px;
+                    spacing: 10px;
+                    alignment: center;
+
+                    Text {
+                        text: root.meta-timestamp;
+                        color: Theme.text-tertiary;
+                        font-size: 12px;
+                        vertical-alignment: center;
+                    }
+
+                    if !root.is-deleted: Rectangle {
+                        height: 22px;
+                        border-radius: 11px;
+                        background: folder-ta.has-hover ? Theme.bg-hover : Theme.bg-toolbar;
+                        border-width: 1px;
+                        border-color: Theme.border-subtle;
+
+                        folder-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.request-move-folder(); }
+                        }
+
+                        HorizontalLayout {
+                            padding-left: 8px;
+                            padding-right: 9px;
+                            spacing: 5px;
+                            alignment: center;
+
+                            FolderIcon {
+                                size: 11px;
+                                icon-color: Theme.accent;
+                            }
+                            Text {
+                                text: root.folder-name != "" ? root.folder-name : "All Notes";
+                                color: Theme.text-secondary;
+                                font-size: 11.5px;
+                                font-weight: 500;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+
+                    if root.save-status != "": Text {
+                        text: "·  " + root.save-status;
+                        color: root.save-status == "Saving…" ? Theme.accent : Theme.text-tertiary;
+                        font-size: 11.5px;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+
+            // Native HiDPI cosmic-text + tiny-skia rich editing surface
+            canvas-box := Rectangle {
+                vertical-stretch: 1;
+                clip: true;
+                background: Theme.bg-editor;
+
+                changed width => { root.canvas-resized(self.width, self.height); }
+                changed height => { root.canvas-resized(self.width, self.height); }
+
+                canvas-focus := FocusScope {
+                    x: 0px;
+                    y: 0px;
+                    width: parent.width;
+                    height: parent.height;
+
+                    changed has-focus => { root.canvas-focus-changed(self.has-focus); }
+
+                    key-pressed(event) => {
+                        if root.canvas-key-pressed(
+                            event.text,
+                            event.modifiers.control,
+                            event.modifiers.shift,
+                            event.modifiers.alt,
+                            event.modifiers.meta,
+                        ) {
+                            accept
+                        } else {
+                            reject
+                        }
+                    }
+
+                    Image {
+                        x: 0px;
+                        y: 0px;
+                        width: parent.width;
+                        height: parent.height;
+                        source: root.canvas-image;
+                        image-fit: fill;
+                    }
+
+                    canvas-touch := TouchArea {
+                        x: 0px;
+                        y: 0px;
+                        width: parent.width - 12px;
+                        height: parent.height;
+                        mouse-cursor: text;
+
+                        pointer-event(ev) => {
+                            if ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left {
+                                canvas-focus.focus();
+                                root.canvas-pointer-down(self.mouse-x, self.mouse-y, root.shift-held);
+                            } else if ev.kind == PointerEventKind.up || ev.kind == PointerEventKind.cancel {
+                                root.canvas-pointer-up();
+                            } else if ev.kind == PointerEventKind.move && self.pressed {
+                                root.canvas-pointer-move(self.mouse-x, self.mouse-y);
+                            }
+                        }
+
+                        scroll-event(ev) => {
+                            root.canvas-scroll(-ev.delta-y);
+                            accept
+                        }
+                    }
+                }
+
+                // Minimal native overlay scrollbar when content overflows viewport
+                if root.canvas-content-height > root.canvas-viewport-height + 2px: scrollbar-track := Rectangle {
+                    property <length> max-scroll: max(1px, root.canvas-content-height - root.canvas-viewport-height);
+                    property <length> track-h: max(1px, parent.height - 16px);
+                    property <length> thumb-h: clamp(
+                        self.track-h * (root.canvas-viewport-height / max(1px, root.canvas-content-height)),
+                        32px,
+                        self.track-h
+                    );
+                    property <length> thumb-y: (self.track-h - self.thumb-h) * clamp(root.canvas-scroll-y / self.max-scroll, 0, 1);
+
+                    x: parent.width - 12px;
+                    y: 8px;
+                    width: 10px;
+                    height: self.track-h;
+                    background: transparent;
+
+                    sb-ta := TouchArea {
+                        mouse-cursor: pointer;
+
+                        pointer-event(ev) => {
+                            if (ev.kind == PointerEventKind.down || (ev.kind == PointerEventKind.move && self.pressed))
+                                && scrollbar-track.track-h > scrollbar-track.thumb-h
+                            {
+                                root.canvas-set-scroll(
+                                    scrollbar-track.max-scroll
+                                    * clamp((self.mouse-y - scrollbar-track.thumb-h / 2) / (scrollbar-track.track-h - scrollbar-track.thumb-h), 0, 1)
+                                );
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        x: 2px;
+                        y: scrollbar-track.thumb-y;
+                        width: sb-ta.has-hover || sb-ta.pressed ? 6px : 4px;
+                        height: scrollbar-track.thumb-h;
+                        border-radius: 3px;
+                        background: sb-ta.pressed ? Theme.accent
+                                  : sb-ta.has-hover ? Theme.text-secondary
+                                  : Theme.border;
+
+                        animate width { duration: 100ms; easing: ease-out; }
+                        animate background { duration: 100ms; easing: ease-out; }
+                    }
+                }
+            }
+
+            // Subtle status footer
+            Rectangle {
+                height: 30px;
+                background: Theme.bg-editor;
+
+                VerticalLayout {
+                    Rectangle {
+                        height: 1px;
+                        background: Theme.border-subtle;
+                    }
+
+                    HorizontalLayout {
+                        padding-left: 20px;
+                        padding-right: 20px;
+                        alignment: space-between;
+
+                        Text {
+                            text: "Ctrl+N New  ·  Ctrl+Z Undo  ·  Ctrl+F Search  ·  Ctrl+\\ Sidebar";
+                            color: Theme.text-tertiary;
+                            font-size: 11px;
+                            vertical-alignment: center;
+                        }
+
+                        if root.show-word-count: Text {
+                            text: root.word-count + (root.word-count == 1 ? " word" : " words")
+                                + "  ·  "
+                                + root.char-count + (root.char-count == 1 ? " character" : " characters");
+                            color: Theme.text-secondary;
+                            font-size: 11.5px;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
