@@ -1,4 +1,3 @@
-import { ListView } from "std-widgets.slint";
 import { Theme, NoteRow } from "theme.slint";
 import {
     SidebarIcon,
@@ -11,7 +10,9 @@ import {
     LockIcon,
     IconButton,
     CapsuleButton,
+    GlassCapsule,
     IconSlot,
+    TrafficLights,
 } from "icons.slint";
 
 export component NoteListPane inherits Rectangle {
@@ -30,6 +31,12 @@ export component NoteListPane inherits Rectangle {
     callback create-note();
     callback request-empty-trash();
 
+    // Unified CSD window controls (active in header & when sidebar is collapsed)
+    callback window-close();
+    callback window-minimize();
+    callback window-toggle-maximize();
+    callback window-drag();
+
     public function focus-search() {
         search-input.focus();
     }
@@ -39,573 +46,131 @@ export component NoteListPane inherits Rectangle {
 
     animate background { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
 
-    HorizontalLayout {
-        VerticalLayout {
-            horizontal-stretch: 1;
-            spacing: 0px;
+    VerticalLayout {
+        spacing: 0px;
 
-            // Airy seamless collection header with floating actions capsule
-            Rectangle {
-                height: 54px;
-                background: transparent;
+        // Unified Top Header (height: 60px -> capsule center at y=30px, exact baseline with Editor capsules)
+        Rectangle {
+            height: 60px;
+            background: transparent;
+
+            // Drag window on empty header space + double-click maximize
+            list-header-drag := TouchArea {
+                pointer-event(ev) => {
+                    if ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left {
+                        root.window-drag();
+                    }
+                }
+                double-clicked => { root.window-toggle-maximize(); }
+            }
+
+            HorizontalLayout {
+                padding-left: root.sidebar-collapsed ? 16px : 14px;
+                padding-right: 14px;
+                padding-top: 12px;
+                padding-bottom: 12px;
+                spacing: 8px;
+                alignment: space-between;
 
                 HorizontalLayout {
-                    padding-left: 12px;
-                    padding-right: 12px;
-                    padding-top: 8px;
-                    padding-bottom: 4px;
                     spacing: 8px;
-                    alignment: space-between;
+                    alignment: start;
+                    horizontal-stretch: 1;
 
-                    HorizontalLayout {
-                        spacing: 7px;
-                        alignment: start;
-                        horizontal-stretch: 1;
+                    // Keep traffic lights + sidebar toggle accessible when floating sidebar is collapsed
+                    if root.sidebar-collapsed: VerticalLayout {
+                        alignment: center;
+                        TrafficLights {
+                            close-clicked => { root.window-close(); }
+                            minimize-clicked => { root.window-minimize(); }
+                            maximize-clicked => { root.window-toggle-maximize(); }
+                        }
+                    }
 
-                        if root.sidebar-collapsed: VerticalLayout {
-                            alignment: center;
-                            IconButton {
-                                btn-size: 28px;
-                                corner-radius: Theme.radius-sm;
-                                clicked => { root.toggle-sidebar(); }
+                    if root.sidebar-collapsed: VerticalLayout {
+                        alignment: center;
+                        IconButton {
+                            btn-size: 28px;
+                            corner-radius: 14px;
+                            clicked => { root.toggle-sidebar(); }
 
-                                SidebarIcon {
-                                    size: 16px;
-                                    icon-color: Theme.text-secondary;
-                                }
+                            SidebarIcon {
+                                size: 16px;
+                                icon-color: Theme.text-secondary;
                             }
                         }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 6px;
+                        alignment: start;
+                        horizontal-stretch: 1;
 
                         Text {
                             text: root.collection-title;
                             color: Theme.text-primary;
-                            font-size: 15px;
+                            font-size: 15.5px;
                             font-weight: 700;
-                            letter-spacing: -0.1px;
+                            letter-spacing: -0.2px;
                             vertical-alignment: center;
                             overflow: elide;
 
-                            animate color { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+                            animate color { duration: 200ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+                        }
+
+                        Text {
+                            text: root.collection-note-count;
+                            color: Theme.text-tertiary;
+                            font-size: 13px;
+                            font-weight: 500;
+                            vertical-alignment: center;
+
+                            animate color { duration: 200ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+                        }
+                    }
+                }
+
+                // Floating Liquid Glass Capsule: Sort + New Note (aligned to exact 36px baseline)
+                VerticalLayout {
+                    alignment: center;
+                    GlassCapsule {
+                        if !root.in-recently-deleted: VerticalLayout {
+                            alignment: center;
+                            CapsuleButton {
+                                btn-width: 30px;
+                                btn-height: 28px;
+                                active: root.sort-menu-open;
+                                clicked => { root.toggle-sort-menu(); }
+
+                                SortIcon {
+                                    size: 14.5px;
+                                    icon-color: root.sort-menu-open ? Theme.accent : Theme.text-secondary;
+                                }
+                            }
+                        }
+
+                        if !root.in-recently-deleted: VerticalLayout {
+                            alignment: center;
+                            padding-left: 1px;
+                            padding-right: 1px;
+                            Rectangle {
+                                width: 1px;
+                                height: 15px;
+                                background: Theme.pane-divider;
+                            }
                         }
 
                         VerticalLayout {
                             alignment: center;
-                            Rectangle {
-                                height: 20px;
-                                border-radius: 10px;
-                                background: Theme.bg-input;
-
-                                animate background { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
-
-                                HorizontalLayout {
-                                    padding-left: 7px;
-                                    padding-right: 7px;
-                                    alignment: center;
-                                    Text {
-                                        text: root.collection-note-count;
-                                        color: Theme.text-secondary;
-                                        font-size: 11px;
-                                        font-weight: 600;
-                                        vertical-alignment: center;
-
-                                        animate color { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // Floating translucent capsule: Sort + New Note
-                    VerticalLayout {
-                        alignment: center;
-                        Rectangle {
-                            height: 34px;
-                            border-radius: 17px;
-                            background: Theme.bg-capsule;
-                            border-width: 1px;
-                            border-color: Theme.border-capsule;
-                            drop-shadow-blur: 10px;
-                            drop-shadow-offset-y: 2px;
-                            drop-shadow-color: Theme.shadow-capsule;
-
-                            animate background { duration: 200ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
-                            animate border-color { duration: 200ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
-
-                            HorizontalLayout {
-                                padding-left: 3px;
-                                padding-right: 3px;
-                                spacing: 2px;
-                                alignment: center;
-
-                                if !root.in-recently-deleted: VerticalLayout {
-                                    alignment: center;
-                                    CapsuleButton {
-                                        btn-width: 30px;
-                                        btn-height: 26px;
-                                        active: root.sort-menu-open;
-                                        clicked => { root.toggle-sort-menu(); }
-
-                                        SortIcon {
-                                            size: 14px;
-                                            icon-color: root.sort-menu-open ? Theme.accent : Theme.text-secondary;
-                                        }
-                                    }
-                                }
-
-                                if !root.in-recently-deleted: VerticalLayout {
-                                    alignment: center;
-                                    Rectangle {
-                                        width: 1px;
-                                        height: 14px;
-                                        background: Theme.pane-divider;
-                                    }
-                                }
-
-                                VerticalLayout {
-                                    alignment: center;
-                                    CapsuleButton {
-                                        btn-width: 32px;
-                                        btn-height: 26px;
-                                        clicked => { root.create-note(); }
-
-                                        ComposeIcon {
-                                            size: 15px;
-                                            icon-color: Theme.accent;
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Rounded pill search bar (Ctrl+Shift+F global note search)
-            Rectangle {
-                height: 44px;
-                background: transparent;
-
-                HorizontalLayout {
-                    padding-left: 12px;
-                    padding-right: 12px;
-                    padding-top: 2px;
-                    padding-bottom: 8px;
-
-                    Rectangle {
-                        height: 34px;
-                        border-radius: 17px;
-                        background: Theme.bg-input;
-                        border-width: search-input.has-focus ? 1.5px : 1px;
-                        border-color: search-input.has-focus ? Theme.accent : Theme.border-capsule;
-
-                        animate background { duration: 200ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
-                        animate border-color { duration: 180ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
-
-                        HorizontalLayout {
-                            padding-left: 12px;
-                            padding-right: 8px;
-                            spacing: 7px;
-                            alignment: stretch;
-
-                            VerticalLayout {
-                                alignment: center;
-                                IconSlot {
-                                    slot-width: 15px;
-                                    slot-height: 15px;
-                                    SearchIcon {
-                                        size: 14px;
-                                        icon-color: search-input.has-focus ? Theme.accent : Theme.text-tertiary;
-                                    }
-                                }
-                            }
-
-                            Rectangle {
-                                horizontal-stretch: 1;
-                                clip: true;
-
-                                if root.search-query == "": Text {
-                                    text: "Search notes…";
-                                    color: Theme.text-tertiary;
-                                    font-size: 13px;
-                                    vertical-alignment: center;
-                                    x: 0px;
-                                    width: parent.width;
-                                    height: parent.height;
-
-                                    animate color { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
-                                }
-
-                                search-input := TextInput {
-                                    text <=> root.search-query;
-                                    color: Theme.text-primary;
-                                    selection-background-color: Theme.selection-bg;
-                                    selection-foreground-color: Theme.text-primary;
-                                    font-size: 13px;
-                                    single-line: true;
-                                    vertical-alignment: center;
-                                    width: parent.width;
-                                    height: parent.height;
-                                    edited => { root.search-changed(self.text); }
-
-                                    animate color { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
-                                }
-                            }
-
-                            if root.search-query != "": VerticalLayout {
-                                alignment: center;
-                                IconButton {
-                                    btn-size: 22px;
-                                    corner-radius: 11px;
-                                    clicked => {
-                                        root.search-query = "";
-                                        root.search-changed("");
-                                    }
-                                    CloseIcon {
-                                        size: 12px;
-                                        icon-color: Theme.text-secondary;
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Recently Deleted notice strip
-            if root.in-recently-deleted && root.notes.length > 0: Rectangle {
-                height: 38px;
-                background: transparent;
-
-                HorizontalLayout {
-                    padding-left: 12px;
-                    padding-right: 12px;
-                    padding-bottom: 6px;
-
-                    Rectangle {
-                        border-radius: Theme.radius-sm;
-                        background: Theme.bg-banner;
-
-                        animate background { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
-
-                        HorizontalLayout {
-                            padding-left: 10px;
-                            padding-right: 6px;
-                            alignment: space-between;
-
-                            Text {
-                                text: "Kept for 30 days";
-                                color: Theme.text-secondary;
-                                font-size: 12px;
-                                vertical-alignment: center;
-
-                                animate color { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
-                            }
-
-                            VerticalLayout {
-                                alignment: center;
-                                Rectangle {
-                                    height: 22px;
-                                    border-radius: Theme.radius-sm;
-                                    background: empty-ta.pressed ? Theme.danger-bg
-                                              : empty-ta.has-hover ? Theme.danger-bg
-                                              : transparent;
-                                    transform-scale: empty-ta.pressed ? 0.94 : 1.0;
-
-                                    animate background { duration: 160ms; easing: ease-out; }
-                                    animate transform-scale { duration: 120ms; easing: ease-out; }
-
-                                    empty-ta := TouchArea {
-                                        mouse-cursor: pointer;
-                                        clicked => { root.request-empty-trash(); }
-                                    }
-
-                                    HorizontalLayout {
-                                        padding-left: 8px;
-                                        padding-right: 8px;
-                                        alignment: center;
-                                        Text {
-                                            text: "Empty";
-                                            color: Theme.danger;
-                                            font-size: 12px;
-                                            font-weight: 600;
-                                            vertical-alignment: center;
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Empty states
-            if root.notes.length == 0: Rectangle {
-                vertical-stretch: 1;
-                VerticalLayout {
-                    alignment: center;
-                    padding: 24px;
-                    spacing: 12px;
-
-                    Text {
-                        text: root.search-query != "" ? "No Matching Notes"
-                            : root.in-recently-deleted ? "Recently Deleted is Empty"
-                            : "No Notes Yet";
-                        color: Theme.text-secondary;
-                        font-size: 15px;
-                        font-weight: 600;
-                        horizontal-alignment: center;
-
-                        animate color { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
-                    }
-
-                    Text {
-                        text: root.search-query != "" ? "Try a different keyword or clear the search filter."
-                            : root.in-recently-deleted ? "Deleted notes remain recoverable here for 30 days."
-                            : "Capture thoughts, plans, and drafts in " + root.collection-title + ".";
-                        color: Theme.text-tertiary;
-                        font-size: 12.5px;
-                        horizontal-alignment: center;
-                        wrap: word-wrap;
-
-                        animate color { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
-                    }
-
-                    if root.search-query != "": HorizontalLayout {
-                        alignment: center;
-                        Rectangle {
-                            height: 30px;
-                            border-radius: Theme.radius-md;
-                            background: clr-ta.pressed ? Theme.bg-selected-nav
-                                      : clr-ta.has-hover ? Theme.bg-selected-nav
-                                      : Theme.bg-hover;
-                            transform-scale: clr-ta.pressed ? 0.95 : 1.0;
-
-                            animate background { duration: 160ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
-                            animate transform-scale { duration: 120ms; easing: ease-out; }
-
-                            clr-ta := TouchArea {
-                                mouse-cursor: pointer;
-                                clicked => {
-                                    root.search-query = "";
-                                    root.search-changed("");
-                                }
-                            }
-
-                            HorizontalLayout {
-                                padding-left: 14px;
-                                padding-right: 14px;
-                                alignment: center;
-                                Text {
-                                    text: "Clear Search";
-                                    color: Theme.text-primary;
-                                    font-size: 12.5px;
-                                    font-weight: 500;
-                                    vertical-alignment: center;
-                                }
-                            }
-                        }
-                    }
-
-                    if root.search-query == "" && !root.in-recently-deleted: HorizontalLayout {
-                        alignment: center;
-                        Rectangle {
-                            height: 32px;
-                            border-radius: Theme.radius-md;
-                            background: new-ta.pressed ? Theme.accent-hover
-                                      : new-ta.has-hover ? Theme.accent-hover
-                                      : Theme.accent;
-                            transform-scale: new-ta.pressed ? 0.95 : 1.0;
-
-                            animate background { duration: 160ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
-                            animate transform-scale { duration: 120ms; easing: ease-out; }
-
-                            new-ta := TouchArea {
-                                mouse-cursor: pointer;
+                            CapsuleButton {
+                                btn-width: 32px;
+                                btn-height: 28px;
                                 clicked => { root.create-note(); }
-                            }
 
-                            HorizontalLayout {
-                                padding-left: 16px;
-                                padding-right: 16px;
-                                alignment: center;
-                                Text {
-                                    text: "New Note";
-                                    color: Theme.accent-text;
-                                    font-size: 13px;
-                                    font-weight: 600;
-                                    vertical-alignment: center;
+                                ComposeIcon {
+                                    size: 15px;
+                                    icon-color: Theme.accent;
                                 }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Virtualized time-grouped notes list
-            if root.notes.length > 0: ListView {
-                vertical-stretch: 1;
-
-                for note in root.notes: VerticalLayout {
-                    padding-left: 10px;
-                    padding-right: 10px;
-                    padding-top: note.section-header != "" ? 8px : 2px;
-                    padding-bottom: 2px;
-                    spacing: 4px;
-
-                    if note.section-header != "": HorizontalLayout {
-                        padding-left: 8px;
-                        padding-right: 8px;
-                        padding-top: 2px;
-                        padding-bottom: 2px;
-
-                        Text {
-                            text: note.section-header;
-                            color: Theme.text-tertiary;
-                            font-size: 11.5px;
-                            font-weight: 700;
-                            letter-spacing: 0.3px;
-
-                            animate color { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
-                        }
-                    }
-
-                    card := Rectangle {
-                        border-radius: Theme.radius-md;
-                        background: card-ta.pressed ? Theme.bg-selected-note
-                                  : note.selected ? Theme.bg-selected-note
-                                  : card-ta.has-hover ? Theme.bg-hover
-                                  : transparent;
-                        transform-scale: card-ta.pressed ? 0.985 : 1.0;
-
-                        animate background { duration: 190ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
-                        animate transform-scale { duration: 120ms; easing: ease-out; }
-
-                        card-ta := TouchArea {
-                            mouse-cursor: pointer;
-                            clicked => { root.select-note(note.id); }
-                        }
-
-                        VerticalLayout {
-                            padding-left: 12px;
-                            padding-right: 12px;
-                            padding-top: 10px;
-                            padding-bottom: 10px;
-                            spacing: 4px;
-
-                            // Title row
-                            HorizontalLayout {
-                                spacing: 6px;
-                                alignment: stretch;
-
-                                Text {
-                                    text: note.title;
-                                    color: Theme.text-primary;
-                                    font-size: 13.5px;
-                                    font-weight: 600;
-                                    vertical-alignment: center;
-                                    overflow: elide;
-                                    horizontal-stretch: 1;
-
-                                    animate color { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
-                                }
-
-                                if note.is-locked: VerticalLayout {
-                                    alignment: center;
-                                    IconSlot {
-                                        slot-width: 14px;
-                                        slot-height: 14px;
-                                        LockIcon {
-                                            size: 13px;
-                                            icon-color: Theme.text-secondary;
-                                        }
-                                    }
-                                }
-
-                                if note.is-pinned: VerticalLayout {
-                                    alignment: center;
-                                    IconSlot {
-                                        slot-width: 14px;
-                                        slot-height: 14px;
-                                        PinIcon {
-                                            size: 13px;
-                                            filled: true;
-                                            icon-color: Theme.accent;
-                                        }
-                                    }
-                                }
-                            }
-
-                            // Timestamp + single-line snippet row
-                            HorizontalLayout {
-                                spacing: 8px;
-                                alignment: stretch;
-
-                                Text {
-                                    text: note.timestamp;
-                                    color: note.selected ? Theme.text-primary : Theme.text-secondary;
-                                    font-size: 12px;
-                                    font-weight: 500;
-                                    vertical-alignment: center;
-
-                                    animate color { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
-                                }
-
-                                Text {
-                                    text: note.is-locked ? "Locked"
-                                        : note.snippet != "" ? note.snippet
-                                        : "No additional text";
-                                    color: Theme.text-secondary;
-                                    font-size: 12px;
-                                    vertical-alignment: center;
-                                    overflow: elide;
-                                    horizontal-stretch: 1;
-
-                                    animate color { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
-                                }
-                            }
-
-                            // Optional folder pill
-                            if note.folder-name != "": HorizontalLayout {
-                                padding-top: 2px;
-                                spacing: 5px;
-                                alignment: start;
-
-                                VerticalLayout {
-                                    alignment: center;
-                                    IconSlot {
-                                        slot-width: 12px;
-                                        slot-height: 12px;
-                                        FolderIcon {
-                                            size: 11px;
-                                            icon-color: Theme.text-tertiary;
-                                        }
-                                    }
-                                }
-
-                                Text {
-                                    text: note.folder-name;
-                                    color: Theme.text-tertiary;
-                                    font-size: 11px;
-                                    vertical-alignment: center;
-                                    overflow: elide;
-
-                                    animate color { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
-                                }
-                            }
-                        }
-                    }
-
-                    // Subtle inset divider between unselected cards
-                    if !note.selected: Rectangle {
-                        height: 1px;
-                        HorizontalLayout {
-                            padding-left: 12px;
-                            padding-right: 12px;
-                            Rectangle {
-                                height: 1px;
-                                background: Theme.pane-divider;
-
-                                animate background { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
                             }
                         }
                     }
@@ -613,12 +178,530 @@ export component NoteListPane inherits Rectangle {
             }
         }
 
-        // Ultra-soft pane divider
+        // Full-Capsule Recessed Search Pill (Ctrl+Shift+F)
         Rectangle {
-            width: 1px;
-            background: Theme.pane-divider;
+            height: 44px;
+            background: transparent;
 
-            animate background { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+            HorizontalLayout {
+                padding-left: 14px;
+                padding-right: 14px;
+                padding-top: 2px;
+                padding-bottom: 8px;
+
+                Rectangle {
+                    height: 34px;
+                    border-radius: 17px;
+                    background: search-input.has-focus ? Theme.bg-input-focus : Theme.bg-input;
+                    border-width: search-input.has-focus ? 1.5px : 1px;
+                    border-color: search-input.has-focus ? Theme.accent : Theme.border-subtle;
+
+                    animate background { duration: 190ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+                    animate border-color { duration: 180ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+
+                    HorizontalLayout {
+                        padding-left: 12px;
+                        padding-right: 8px;
+                        spacing: 7px;
+                        alignment: stretch;
+
+                        VerticalLayout {
+                            alignment: center;
+                            IconSlot {
+                                slot-width: 14px;
+                                slot-height: 14px;
+                                SearchIcon {
+                                    size: 14px;
+                                    icon-color: search-input.has-focus ? Theme.accent : Theme.text-tertiary;
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            horizontal-stretch: 1;
+                            clip: true;
+
+                            if root.search-query == "": Text {
+                                text: "Search";
+                                color: Theme.text-tertiary;
+                                font-size: 13px;
+                                vertical-alignment: center;
+                                x: 0px;
+                                width: parent.width;
+                                height: parent.height;
+
+                                animate color { duration: 200ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+                            }
+
+                            search-input := TextInput {
+                                text <=> root.search-query;
+                                color: Theme.text-primary;
+                                selection-background-color: Theme.selection-bg;
+                                selection-foreground-color: Theme.text-primary;
+                                font-size: 13px;
+                                single-line: true;
+                                vertical-alignment: center;
+                                width: parent.width;
+                                height: parent.height;
+                                edited => { root.search-changed(self.text); }
+
+                                animate color { duration: 200ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+                            }
+                        }
+
+                        if root.search-query != "": VerticalLayout {
+                            alignment: center;
+                            IconButton {
+                                btn-size: 20px;
+                                corner-radius: 10px;
+                                clicked => {
+                                    root.search-query = "";
+                                    root.search-changed("");
+                                }
+                                CloseIcon {
+                                    size: 11px;
+                                    icon-color: Theme.text-secondary;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Recently Deleted notice strip
+        if root.in-recently-deleted && root.notes.length > 0: Rectangle {
+            height: 38px;
+            background: transparent;
+
+            HorizontalLayout {
+                padding-left: 14px;
+                padding-right: 14px;
+                padding-bottom: 6px;
+
+                Rectangle {
+                    border-radius: Theme.radius-md;
+                    background: Theme.bg-banner;
+                    border-width: 1px;
+                    border-color: Theme.border-subtle;
+
+                    animate background { duration: 200ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+
+                    HorizontalLayout {
+                        padding-left: 11px;
+                        padding-right: 6px;
+                        alignment: space-between;
+
+                        Text {
+                            text: "Kept for 30 days";
+                            color: Theme.text-secondary;
+                            font-size: 12px;
+                            vertical-alignment: center;
+
+                            animate color { duration: 200ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+                        }
+
+                        VerticalLayout {
+                            alignment: center;
+                            Rectangle {
+                                height: 22px;
+                                border-radius: 11px;
+                                background: empty-ta.pressed ? Theme.danger-bg
+                                          : empty-ta.has-hover ? Theme.danger-bg
+                                          : transparent;
+                                transform-scale: empty-ta.pressed ? 0.94 : 1.0;
+
+                                animate background { duration: 160ms; easing: ease-out; }
+                                animate transform-scale { duration: 120ms; easing: ease-out; }
+
+                                empty-ta := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.request-empty-trash(); }
+                                }
+
+                                HorizontalLayout {
+                                    padding-left: 9px;
+                                    padding-right: 9px;
+                                    alignment: center;
+                                    Text {
+                                        text: "Empty";
+                                        color: Theme.danger;
+                                        font-size: 12px;
+                                        font-weight: 600;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Empty states
+        if root.notes.length == 0: Rectangle {
+            vertical-stretch: 1;
+            VerticalLayout {
+                alignment: center;
+                padding: 24px;
+                spacing: 12px;
+
+                Text {
+                    text: root.search-query != "" ? "No Matching Notes"
+                        : root.in-recently-deleted ? "Recently Deleted is Empty"
+                        : "No Notes Yet";
+                    color: Theme.text-secondary;
+                    font-size: 15px;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+
+                    animate color { duration: 200ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+                }
+
+                Text {
+                    text: root.search-query != "" ? "Try a different keyword or clear the search filter."
+                        : root.in-recently-deleted ? "Deleted notes remain recoverable here for 30 days."
+                        : "Capture thoughts, plans, and drafts in " + root.collection-title + ".";
+                    color: Theme.text-tertiary;
+                    font-size: 12.5px;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+
+                    animate color { duration: 200ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+                }
+
+                if root.search-query != "": HorizontalLayout {
+                    alignment: center;
+                    Rectangle {
+                        height: 30px;
+                        border-radius: 15px;
+                        background: clr-ta.pressed ? Theme.bg-selected-nav
+                                  : clr-ta.has-hover ? Theme.bg-selected-nav
+                                  : Theme.bg-hover;
+                        transform-scale: clr-ta.pressed ? 0.95 : 1.0;
+
+                        animate background { duration: 160ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+                        animate transform-scale { duration: 120ms; easing: ease-out; }
+
+                        clr-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                root.search-query = "";
+                                root.search-changed("");
+                            }
+                        }
+
+                        HorizontalLayout {
+                            padding-left: 14px;
+                            padding-right: 14px;
+                            alignment: center;
+                            Text {
+                                text: "Clear Search";
+                                color: Theme.text-primary;
+                                font-size: 12.5px;
+                                font-weight: 500;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+                }
+
+                if root.search-query == "" && !root.in-recently-deleted: HorizontalLayout {
+                    alignment: center;
+                    Rectangle {
+                        height: 32px;
+                        border-radius: 16px;
+                        background: new-ta.pressed ? Theme.accent-hover
+                                  : new-ta.has-hover ? Theme.accent-hover
+                                  : Theme.accent;
+                        transform-scale: new-ta.pressed ? 0.95 : 1.0;
+
+                        animate background { duration: 160ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+                        animate transform-scale { duration: 120ms; easing: ease-out; }
+
+                        new-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.create-note(); }
+                        }
+
+                        HorizontalLayout {
+                            padding-left: 16px;
+                            padding-right: 16px;
+                            alignment: center;
+                            Text {
+                                text: "New Note";
+                                color: Theme.accent-text;
+                                font-size: 13px;
+                                font-weight: 600;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Airy time-grouped notes list with auto-fading overlay scrollbar (zero gutter)
+        if root.notes.length > 0: list-scroll-box := Rectangle {
+            vertical-stretch: 1;
+            clip: true;
+            background: transparent;
+
+            notes-flick := Flickable {
+                width: parent.width;
+                height: parent.height;
+                content-width: parent.width;
+                content-height: notes-col.preferred-height;
+
+                notes-col := VerticalLayout {
+                    width: parent.width;
+                    padding-top: 2px;
+                    padding-bottom: 14px;
+                    spacing: 0px;
+                    alignment: start;
+
+                    for note[idx] in root.notes: VerticalLayout {
+                        padding-left: 10px;
+                        padding-right: 10px;
+                        padding-top: note.section-header != "" ? (idx == 0 ? 4px : 14px) : 0px;
+                        padding-bottom: 0px;
+                        spacing: 0px;
+
+                        // Time-section header (Pinned, Today, Previous 7 Days, etc.)
+                        if note.section-header != "": HorizontalLayout {
+                            padding-left: 10px;
+                            padding-right: 10px;
+                            padding-top: 2px;
+                            padding-bottom: 6px;
+
+                            Text {
+                                text: note.section-header;
+                                color: Theme.text-tertiary;
+                                font-size: 11.5px;
+                                font-weight: 600;
+                                letter-spacing: 0.15px;
+
+                                animate color { duration: 200ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+                            }
+                        }
+
+                        card := Rectangle {
+                            border-radius: Theme.radius-card;
+                            background: card-ta.pressed ? Theme.bg-selected-note
+                                      : note.selected ? Theme.bg-selected-note
+                                      : card-ta.has-hover ? Theme.bg-hover
+                                      : transparent;
+                            border-width: note.selected ? 1px : 0px;
+                            border-color: Theme.border-selected-note;
+                            transform-scale: card-ta.pressed ? 0.985 : 1.0;
+
+                            animate background { duration: 190ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+                            animate border-color { duration: 190ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+                            animate transform-scale { duration: 120ms; easing: ease-out; }
+
+                            // Subtle top specular edge highlight on selected Dark glass card
+                            if note.selected && Theme.dark: Rectangle {
+                                x: 10px;
+                                y: 1px;
+                                width: max(0px, parent.width - 20px);
+                                height: 1px;
+                                background: #ffffff18;
+                            }
+
+                            // Crisp amber accent indicator pill on selected Dark card
+                            if note.selected && Theme.dark: Rectangle {
+                                x: 5px;
+                                y: 10px;
+                                width: 3px;
+                                height: max(0px, parent.height - 20px);
+                                border-radius: 1.5px;
+                                background: Theme.selected-note-indicator;
+                            }
+
+                            card-ta := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.select-note(note.id); }
+                            }
+
+                            VerticalLayout {
+                                padding-left: (note.selected && Theme.dark) ? 16px : 14px;
+                                padding-right: 13px;
+                                padding-top: 11px;
+                                padding-bottom: 11px;
+                                spacing: 4px;
+
+                                // Line 1: Bold title + subtle right-aligned lock/pin glyph
+                                HorizontalLayout {
+                                    spacing: 6px;
+                                    alignment: stretch;
+
+                                    Text {
+                                        text: note.title;
+                                        color: Theme.text-primary;
+                                        font-size: 13.5px;
+                                        font-weight: 600;
+                                        vertical-alignment: center;
+                                        overflow: elide;
+                                        horizontal-stretch: 1;
+
+                                        animate color { duration: 200ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+                                    }
+
+                                    if note.is-locked: VerticalLayout {
+                                        alignment: center;
+                                        IconSlot {
+                                            slot-width: 14px;
+                                            slot-height: 14px;
+                                            LockIcon {
+                                                size: 12.5px;
+                                                icon-color: note.selected ? Theme.selected-note-time : Theme.text-secondary;
+                                            }
+                                        }
+                                    }
+
+                                    if note.is-pinned: VerticalLayout {
+                                        alignment: center;
+                                        IconSlot {
+                                            slot-width: 14px;
+                                            slot-height: 14px;
+                                            PinIcon {
+                                                size: 12.5px;
+                                                filled: true;
+                                                icon-color: Theme.accent;
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // Line 2: Higher-contrast timestamp + single-line truncated snippet
+                                HorizontalLayout {
+                                    spacing: 7px;
+                                    alignment: stretch;
+
+                                    Text {
+                                        text: note.timestamp;
+                                        color: note.selected ? Theme.selected-note-time : Theme.text-secondary;
+                                        font-size: 12px;
+                                        font-weight: 500;
+                                        vertical-alignment: center;
+
+                                        animate color { duration: 200ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+                                    }
+
+                                    Text {
+                                        text: note.is-locked ? "Locked"
+                                            : note.snippet != "" ? note.snippet
+                                            : "No additional text";
+                                        color: note.selected ? Theme.selected-note-snippet : Theme.text-tertiary;
+                                        font-size: 12px;
+                                        vertical-alignment: center;
+                                        overflow: elide;
+                                        horizontal-stretch: 1;
+
+                                        animate color { duration: 200ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+                                    }
+                                }
+
+                                // Optional folder label (only when viewing All Notes / Pinned)
+                                if note.folder-name != "": HorizontalLayout {
+                                    padding-top: 2px;
+                                    spacing: 5px;
+                                    alignment: start;
+
+                                    VerticalLayout {
+                                        alignment: center;
+                                        IconSlot {
+                                            slot-width: 12px;
+                                            slot-height: 12px;
+                                            FolderIcon {
+                                                size: 11px;
+                                                icon-color: note.selected ? Theme.selected-note-snippet : Theme.text-tertiary;
+                                            }
+                                        }
+                                    }
+
+                                    Text {
+                                        text: note.folder-name;
+                                        color: note.selected ? Theme.selected-note-snippet : Theme.text-tertiary;
+                                        font-size: 11px;
+                                        vertical-alignment: center;
+                                        overflow: elide;
+
+                                        animate color { duration: 200ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Delicate inset hairline ONLY between consecutive unselected rows in the same section
+                        // (exact Apple Notes behavior: hidden on selected row AND immediately above selected row)
+                        Rectangle {
+                            height: 2px;
+                            background: transparent;
+
+                            if !note.selected
+                                && idx + 1 < root.notes.length
+                                && !root.notes[idx + 1].selected
+                                && root.notes[idx + 1].section-header == "": Rectangle {
+                                x: 14px;
+                                y: 1px;
+                                width: max(0px, parent.width - 28px);
+                                height: 1px;
+                                background: Theme.hairline;
+
+                                animate background { duration: 200ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Ultra-thin auto-fading pill overlay scrollbar
+            if notes-flick.content-height > notes-flick.height + 2px: n-sb-area := Rectangle {
+                property <length> max-scroll: max(1px, notes-flick.content-height - notes-flick.height);
+                property <length> track-h: max(1px, parent.height - 12px);
+                property <length> thumb-h: clamp(
+                    self.track-h * (notes-flick.height / max(1px, notes-flick.content-height)),
+                    28px,
+                    self.track-h
+                );
+                property <length> thumb-y: (self.track-h - self.thumb-h) * clamp((-notes-flick.content-y) / self.max-scroll, 0, 1);
+
+                x: parent.width - 9px;
+                y: 6px;
+                width: 9px;
+                height: self.track-h;
+                background: transparent;
+
+                n-sb-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    pointer-event(ev) => {
+                        if (ev.kind == PointerEventKind.down || (ev.kind == PointerEventKind.move && self.pressed))
+                            && n-sb-area.track-h > n-sb-area.thumb-h
+                        {
+                            notes-flick.content-y = -(
+                                n-sb-area.max-scroll
+                                * clamp((self.mouse-y - n-sb-area.thumb-h / 2) / (n-sb-area.track-h - n-sb-area.thumb-h), 0, 1)
+                            );
+                        }
+                    }
+                }
+
+                Rectangle {
+                    x: n-sb-ta.has-hover || n-sb-ta.pressed ? 2px : 3px;
+                    y: n-sb-area.thumb-y;
+                    width: n-sb-ta.has-hover || n-sb-ta.pressed ? 5px : 4px;
+                    height: n-sb-area.thumb-h;
+                    border-radius: 2.5px;
+                    background: n-sb-ta.pressed ? Theme.accent
+                              : n-sb-ta.has-hover ? Theme.scrollbar-thumb-hover
+                              : Theme.scrollbar-thumb;
+                    opacity: n-sb-ta.has-hover || n-sb-ta.pressed ? 1.0 : 0.0;
+
+                    animate opacity { duration: 220ms; easing: ease-out; }
+                    animate width { duration: 140ms; easing: ease-out; }
+                }
+            }
         }
     }
 }

@@ -19,6 +19,7 @@ import {
     ChevronUpIcon,
     ChevronDownIcon,
     CapsuleButton,
+    GlassCapsule,
     IconButton,
     IconSlot,
 } from "icons.slint";
@@ -59,6 +60,10 @@ export component EditorPane inherits Rectangle {
 
     out property <length> canvas-width: canvas-box.width;
     out property <length> canvas-height: canvas-box.height;
+
+    // Unified CSD window dragging on empty toolbar space
+    callback window-drag();
+    callback window-toggle-maximize();
 
     // Floating Formatting Capsule callbacks
     callback toggle-format-popover();
@@ -120,124 +125,201 @@ export component EditorPane inherits Rectangle {
         || root.fmt.highlight != ""
         || (root.fmt.block-style != "" && root.fmt.block-style != "body");
 
-    background: Theme.bg-editor;
+    background: Theme.bg-canvas;
 
     animate background { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
 
     VerticalLayout {
         spacing: 0px;
 
-        // Airy borderless header row carrying Modern Apple Notes Floating Pill Toolbar Groups
+        // Unified Top Toolbar Area (height: 60px -> floating capsules at y=12..48px, vertical center 30px)
         Rectangle {
-            height: 54px;
+            height: 60px;
             background: transparent;
+
+            // Drag window on empty toolbar space + double-click maximize
+            editor-header-drag := TouchArea {
+                pointer-event(ev) => {
+                    if ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left {
+                        root.window-drag();
+                    }
+                }
+                double-clicked => { root.window-toggle-maximize(); }
+            }
 
             HorizontalLayout {
                 padding-left: 20px;
                 padding-right: 20px;
-                padding-top: 8px;
-                padding-bottom: 4px;
+                padding-top: 12px;
+                padding-bottom: 12px;
                 spacing: 12px;
                 alignment: space-between;
 
-                // Left Floating Capsule: Formatting Tools (Aa, Checklist/List, Table, Divider/Code, Find)
+                // Left Floating Liquid Glass Capsule: Formatting (Aa, Lists, Table, Blocks, Find)
                 if root.has-note && !root.is-deleted: VerticalLayout {
                     alignment: center;
-                    Rectangle {
-                        height: 36px;
-                        border-radius: Theme.radius-pill;
-                        background: Theme.bg-capsule;
-                        border-width: 1px;
-                        border-color: Theme.border-capsule;
-                        drop-shadow-blur: 14px;
-                        drop-shadow-offset-y: 3px;
-                        drop-shadow-color: Theme.shadow-capsule;
+                    GlassCapsule {
+                        // Aa — Text Styles, Marks, Highlight & Links
+                        VerticalLayout {
+                            alignment: center;
+                            CapsuleButton {
+                                btn-width: 36px;
+                                btn-height: 28px;
+                                active: root.has-active-format;
+                                clicked => { root.toggle-format-popover(); }
 
-                        animate background { duration: 200ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
-                        animate border-color { duration: 200ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+                                Text {
+                                    text: "Aa";
+                                    color: root.has-active-format ? Theme.accent : Theme.text-primary;
+                                    font-size: 13px;
+                                    font-weight: 700;
+                                    vertical-alignment: center;
 
-                        HorizontalLayout {
-                            padding-left: 4px;
-                            padding-right: 4px;
+                                    animate color { duration: 180ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+                                }
+                            }
+                        }
+
+                        // Lists & Checklists
+                        VerticalLayout {
+                            alignment: center;
+                            CapsuleButton {
+                                btn-width: 32px;
+                                btn-height: 28px;
+                                active: root.list-popover-open || root.fmt.list-type != "";
+                                clicked => { root.toggle-list-popover(); }
+
+                                ChecklistIcon {
+                                    size: 15px;
+                                    icon-color: (root.list-popover-open || root.fmt.list-type != "")
+                                        ? Theme.accent
+                                        : Theme.text-secondary;
+                                }
+                            }
+                        }
+
+                        // Table
+                        VerticalLayout {
+                            alignment: center;
+                            CapsuleButton {
+                                btn-width: 32px;
+                                btn-height: 28px;
+                                active: root.table-popover-open || root.fmt.is-table;
+                                clicked => { root.table-button-clicked(); }
+
+                                TableIcon {
+                                    size: 15px;
+                                    icon-color: (root.table-popover-open || root.fmt.is-table)
+                                        ? Theme.accent
+                                        : Theme.text-secondary;
+                                }
+                            }
+                        }
+
+                        // Structured Blocks (Code, Blockquote, Divider)
+                        VerticalLayout {
+                            alignment: center;
+                            CapsuleButton {
+                                btn-width: 32px;
+                                btn-height: 28px;
+                                active: root.blocks-popover-open || root.fmt.is-code-block || root.fmt.is-blockquote;
+                                clicked => { root.toggle-blocks-popover(); }
+
+                                CodeIcon {
+                                    size: 15px;
+                                    icon-color: (root.blocks-popover-open || root.fmt.is-code-block || root.fmt.is-blockquote)
+                                        ? Theme.accent
+                                        : Theme.text-secondary;
+                                }
+                            }
+                        }
+
+                        // Delicate inner separator before Find
+                        VerticalLayout {
+                            alignment: center;
+                            padding-left: 3px;
+                            padding-right: 3px;
+                            Rectangle {
+                                width: 1px;
+                                height: 15px;
+                                background: Theme.pane-divider;
+                            }
+                        }
+
+                        // In-Note Find & Replace (Ctrl+F)
+                        VerticalLayout {
+                            alignment: center;
+                            CapsuleButton {
+                                btn-width: 32px;
+                                btn-height: 28px;
+                                active: root.find-bar-open;
+                                clicked => { root.toggle-find-bar(); }
+
+                                SearchIcon {
+                                    size: 14.5px;
+                                    icon-color: root.find-bar-open ? Theme.accent : Theme.text-secondary;
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Spacer when no formatting capsule is visible so action capsule remains right-aligned
+                if !root.has-note || root.is-deleted: Rectangle { width: 1px; }
+
+                // Right Floating Liquid Glass Capsule: Actions (Pin, Move to Folder, Delete, Theme Toggle)
+                VerticalLayout {
+                    alignment: center;
+                    GlassCapsule {
+                        if root.has-note && !root.is-deleted: HorizontalLayout {
                             spacing: 2px;
                             alignment: center;
 
-                            // Aa — Text Styles, Marks, Highlight & Links
-                            VerticalLayout {
-                                alignment: center;
-                                CapsuleButton {
-                                    btn-width: 38px;
-                                    btn-height: 28px;
-                                    active: root.has-active-format;
-                                    clicked => { root.toggle-format-popover(); }
-
-                                    Text {
-                                        text: "Aa";
-                                        color: root.has-active-format ? Theme.accent : Theme.text-primary;
-                                        font-size: 13px;
-                                        font-weight: 700;
-                                        vertical-alignment: center;
-
-                                        animate color { duration: 180ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
-                                    }
-                                }
-                            }
-
-                            // Checklist & Lists
                             VerticalLayout {
                                 alignment: center;
                                 CapsuleButton {
                                     btn-width: 32px;
                                     btn-height: 28px;
-                                    active: root.list-popover-open || root.fmt.list-type != "";
-                                    clicked => { root.toggle-list-popover(); }
+                                    active: root.is-pinned;
+                                    clicked => { root.toggle-pin(); }
 
-                                    ChecklistIcon {
+                                    PinIcon {
                                         size: 15px;
-                                        icon-color: (root.list-popover-open || root.fmt.list-type != "")
-                                            ? Theme.accent
-                                            : Theme.text-secondary;
+                                        filled: root.is-pinned;
+                                        icon-color: root.is-pinned ? Theme.accent : Theme.text-secondary;
                                     }
                                 }
                             }
 
-                            // Table (insert or edit rows/columns when inside table)
                             VerticalLayout {
                                 alignment: center;
                                 CapsuleButton {
                                     btn-width: 32px;
                                     btn-height: 28px;
-                                    active: root.table-popover-open || root.fmt.is-table;
-                                    clicked => { root.table-button-clicked(); }
+                                    clicked => { root.request-move-folder(); }
 
-                                    TableIcon {
+                                    MoveFolderIcon {
                                         size: 15px;
-                                        icon-color: (root.table-popover-open || root.fmt.is-table)
-                                            ? Theme.accent
-                                            : Theme.text-secondary;
+                                        icon-color: Theme.text-secondary;
                                     }
                                 }
                             }
 
-                            // Structured Blocks (Code Block, Blockquote, Divider)
                             VerticalLayout {
                                 alignment: center;
                                 CapsuleButton {
                                     btn-width: 32px;
                                     btn-height: 28px;
-                                    active: root.blocks-popover-open || root.fmt.is-code-block || root.fmt.is-blockquote;
-                                    clicked => { root.toggle-blocks-popover(); }
+                                    danger: true;
+                                    clicked => { root.request-delete(); }
 
-                                    CodeIcon {
+                                    TrashIcon {
                                         size: 15px;
-                                        icon-color: (root.blocks-popover-open || root.fmt.is-code-block || root.fmt.is-blockquote)
-                                            ? Theme.accent
-                                            : Theme.text-secondary;
+                                        icon-color: Theme.text-secondary;
                                     }
                                 }
                             }
 
-                            // Subtle inner divider before Find
                             VerticalLayout {
                                 alignment: center;
                                 padding-left: 3px;
@@ -248,173 +330,68 @@ export component EditorPane inherits Rectangle {
                                     background: Theme.pane-divider;
                                 }
                             }
-
-                            // In-Note Find & Replace (Ctrl+F)
-                            VerticalLayout {
-                                alignment: center;
-                                CapsuleButton {
-                                    btn-width: 32px;
-                                    btn-height: 28px;
-                                    active: root.find-bar-open;
-                                    clicked => { root.toggle-find-bar(); }
-
-                                    SearchIcon {
-                                        size: 14.5px;
-                                        icon-color: root.find-bar-open ? Theme.accent : Theme.text-secondary;
-                                    }
-                                }
-                            }
                         }
-                    }
-                }
 
-                // Spacer when no formatting capsule is rendered so secondary capsule stays right-aligned
-                if !root.has-note || root.is-deleted: Rectangle { width: 1px; }
-
-                // Right Floating Capsule: Secondary Actions (Pin, Move to Folder, Delete, Theme Toggle)
-                VerticalLayout {
-                    alignment: center;
-                    Rectangle {
-                        height: 36px;
-                        border-radius: Theme.radius-pill;
-                        background: Theme.bg-capsule;
-                        border-width: 1px;
-                        border-color: Theme.border-capsule;
-                        drop-shadow-blur: 14px;
-                        drop-shadow-offset-y: 3px;
-                        drop-shadow-color: Theme.shadow-capsule;
-
-                        animate background { duration: 200ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
-                        animate border-color { duration: 200ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
-
-                        HorizontalLayout {
-                            padding-left: 4px;
-                            padding-right: 4px;
+                        if root.has-note && root.is-deleted: HorizontalLayout {
                             spacing: 2px;
                             alignment: center;
 
-                            if root.has-note && !root.is-deleted: HorizontalLayout {
-                                spacing: 2px;
-                                alignment: center;
-
-                                VerticalLayout {
-                                    alignment: center;
-                                    CapsuleButton {
-                                        btn-width: 32px;
-                                        btn-height: 28px;
-                                        active: root.is-pinned;
-                                        clicked => { root.toggle-pin(); }
-
-                                        PinIcon {
-                                            size: 15px;
-                                            filled: root.is-pinned;
-                                            icon-color: root.is-pinned ? Theme.accent : Theme.text-secondary;
-                                        }
-                                    }
-                                }
-
-                                VerticalLayout {
-                                    alignment: center;
-                                    CapsuleButton {
-                                        btn-width: 32px;
-                                        btn-height: 28px;
-                                        clicked => { root.request-move-folder(); }
-
-                                        MoveFolderIcon {
-                                            size: 15px;
-                                            icon-color: Theme.text-secondary;
-                                        }
-                                    }
-                                }
-
-                                VerticalLayout {
-                                    alignment: center;
-                                    CapsuleButton {
-                                        btn-width: 32px;
-                                        btn-height: 28px;
-                                        danger: true;
-                                        clicked => { root.request-delete(); }
-
-                                        TrashIcon {
-                                            size: 15px;
-                                            icon-color: Theme.text-secondary;
-                                        }
-                                    }
-                                }
-
-                                VerticalLayout {
-                                    alignment: center;
-                                    padding-left: 3px;
-                                    padding-right: 3px;
-                                    Rectangle {
-                                        width: 1px;
-                                        height: 15px;
-                                        background: Theme.pane-divider;
-                                    }
-                                }
-                            }
-
-                            if root.has-note && root.is-deleted: HorizontalLayout {
-                                spacing: 2px;
-                                alignment: center;
-
-                                VerticalLayout {
-                                    alignment: center;
-                                    CapsuleButton {
-                                        btn-width: 32px;
-                                        btn-height: 28px;
-                                        clicked => { root.request-restore(); }
-
-                                        RestoreIcon {
-                                            size: 15px;
-                                            icon-color: Theme.accent;
-                                        }
-                                    }
-                                }
-
-                                VerticalLayout {
-                                    alignment: center;
-                                    CapsuleButton {
-                                        btn-width: 32px;
-                                        btn-height: 28px;
-                                        danger: true;
-                                        clicked => { root.request-permanent-delete(); }
-
-                                        TrashIcon {
-                                            size: 15px;
-                                            icon-color: Theme.danger;
-                                        }
-                                    }
-                                }
-
-                                VerticalLayout {
-                                    alignment: center;
-                                    padding-left: 3px;
-                                    padding-right: 3px;
-                                    Rectangle {
-                                        width: 1px;
-                                        height: 15px;
-                                        background: Theme.pane-divider;
-                                    }
-                                }
-                            }
-
-                            // Adaptive Light / Dark Theme Toggle
                             VerticalLayout {
                                 alignment: center;
                                 CapsuleButton {
                                     btn-width: 32px;
                                     btn-height: 28px;
-                                    clicked => { root.toggle-theme(); }
+                                    clicked => { root.request-restore(); }
 
-                                    if Theme.dark: SunIcon {
-                                        size: 15.5px;
+                                    RestoreIcon {
+                                        size: 15px;
                                         icon-color: Theme.accent;
                                     }
-                                    if !Theme.dark: MoonIcon {
-                                        size: 14.5px;
-                                        icon-color: Theme.text-secondary;
+                                }
+                            }
+
+                            VerticalLayout {
+                                alignment: center;
+                                CapsuleButton {
+                                    btn-width: 32px;
+                                    btn-height: 28px;
+                                    danger: true;
+                                    clicked => { root.request-permanent-delete(); }
+
+                                    TrashIcon {
+                                        size: 15px;
+                                        icon-color: Theme.danger;
                                     }
+                                }
+                            }
+
+                            VerticalLayout {
+                                alignment: center;
+                                padding-left: 3px;
+                                padding-right: 3px;
+                                Rectangle {
+                                    width: 1px;
+                                    height: 15px;
+                                    background: Theme.pane-divider;
+                                }
+                            }
+                        }
+
+                        // Adaptive Light / Dark Theme Toggle
+                        VerticalLayout {
+                            alignment: center;
+                            CapsuleButton {
+                                btn-width: 32px;
+                                btn-height: 28px;
+                                clicked => { root.toggle-theme(); }
+
+                                if Theme.dark: SunIcon {
+                                    size: 15.5px;
+                                    icon-color: Theme.accent;
+                                }
+                                if !Theme.dark: MoonIcon {
+                                    size: 14.5px;
+                                    icon-color: Theme.text-secondary;
                                 }
                             }
                         }
@@ -423,12 +400,12 @@ export component EditorPane inherits Rectangle {
             }
         }
 
-        // Seamless writing workspace area (Empty State + Active Canvas)
+        // Distraction-free writing workspace (Empty State + Active Canvas)
         Rectangle {
             vertical-stretch: 1;
             background: transparent;
 
-            // Empty state when no note is selected (smooth fade + gentle rise)
+            // Empty state when no note is selected
             Rectangle {
                 visible: self.opacity > 0.01;
                 opacity: root.has-note ? 0.0 : 1.0;
@@ -454,8 +431,8 @@ export component EditorPane inherits Rectangle {
                             background: Theme.bg-capsule;
                             border-width: 1px;
                             border-color: Theme.border-capsule;
-                            drop-shadow-blur: 14px;
-                            drop-shadow-offset-y: 4px;
+                            drop-shadow-blur: 18px;
+                            drop-shadow-offset-y: 5px;
                             drop-shadow-color: Theme.shadow-capsule;
 
                             animate background { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
@@ -499,11 +476,11 @@ export component EditorPane inherits Rectangle {
 
                         Rectangle {
                             height: 36px;
-                            border-radius: Theme.radius-pill;
+                            border-radius: 18px;
                             background: create-ta.pressed ? Theme.accent-hover
                                       : create-ta.has-hover ? Theme.accent-hover
                                       : Theme.accent;
-                            transform-scale: create-ta.pressed ? 0.95 : (create-ta.has-hover ? 1.02 : 1.0);
+                            transform-scale: create-ta.pressed ? 0.95 : 1.0;
 
                             animate background { duration: 180ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
                             animate transform-scale { duration: 130ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
@@ -544,7 +521,7 @@ export component EditorPane inherits Rectangle {
                 }
             }
 
-            // Active rich-text canvas workspace (visibility-driven so focus-canvas() can target canvas-focus)
+            // Active rich-text canvas workspace
             Rectangle {
                 visible: root.has-note;
                 opacity: !root.has-note ? 0.0 : (root.note-transitioning ? 0.25 : 1.0);
@@ -565,7 +542,7 @@ export component EditorPane inherits Rectangle {
                     if root.is-deleted: HorizontalLayout {
                         padding-left: 24px;
                         padding-right: 24px;
-                        padding-top: 2px;
+                        padding-top: 4px;
                         padding-bottom: 6px;
 
                         Rectangle {
@@ -573,7 +550,7 @@ export component EditorPane inherits Rectangle {
                             border-radius: Theme.radius-md;
                             background: Theme.bg-banner;
                             border-width: 1px;
-                            border-color: Theme.border-capsule;
+                            border-color: Theme.border-subtle;
 
                             animate background { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
 
@@ -697,21 +674,25 @@ export component EditorPane inherits Rectangle {
                         }
                     }
 
-                    // Airy centered metadata strip (timestamp, clickable folder pill, save status)
+                    // Balanced centered metadata strip:
+                    // ~18px breathing room below floating capsules (y=48 -> 66px) and ~22px above Title (6px + 16px TOP_PADDING)
                     Rectangle {
-                        height: 30px;
+                        height: 36px;
                         background: transparent;
 
                         HorizontalLayout {
-                            padding-left: 20px;
-                            padding-right: 20px;
-                            spacing: 10px;
+                            padding-top: 6px;
+                            padding-bottom: 6px;
+                            padding-left: 24px;
+                            padding-right: 24px;
+                            spacing: 9px;
                             alignment: center;
 
                             Text {
                                 text: root.meta-timestamp;
                                 color: Theme.text-tertiary;
-                                font-size: 12px;
+                                font-size: 11.5px;
+                                font-weight: 500;
                                 vertical-alignment: center;
 
                                 animate color { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
@@ -720,14 +701,14 @@ export component EditorPane inherits Rectangle {
                             if !root.is-deleted: VerticalLayout {
                                 alignment: center;
                                 Rectangle {
-                                    height: 22px;
-                                    border-radius: 11px;
+                                    height: 21px;
+                                    border-radius: 10.5px;
                                     background: folder-ta.pressed ? Theme.bg-selected-nav
                                               : folder-ta.has-hover ? Theme.bg-hover
-                                              : Theme.bg-capsule;
+                                              : Theme.bg-meta-pill;
                                     border-width: 1px;
-                                    border-color: folder-ta.has-hover ? Theme.border : Theme.border-capsule;
-                                    transform-scale: folder-ta.pressed ? 0.95 : 1.0;
+                                    border-color: folder-ta.has-hover ? Theme.border : Theme.border-subtle;
+                                    transform-scale: folder-ta.pressed ? 0.96 : 1.0;
 
                                     animate background { duration: 180ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
                                     animate border-color { duration: 180ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
@@ -739,18 +720,18 @@ export component EditorPane inherits Rectangle {
                                     }
 
                                     HorizontalLayout {
-                                        padding-left: 8px;
-                                        padding-right: 9px;
-                                        spacing: 5px;
+                                        padding-left: 7px;
+                                        padding-right: 8px;
+                                        spacing: 4px;
                                         alignment: center;
 
                                         VerticalLayout {
                                             alignment: center;
                                             IconSlot {
-                                                slot-width: 12px;
-                                                slot-height: 12px;
+                                                slot-width: 11px;
+                                                slot-height: 11px;
                                                 FolderIcon {
-                                                    size: 11px;
+                                                    size: 10.5px;
                                                     icon-color: Theme.accent;
                                                 }
                                             }
@@ -758,7 +739,7 @@ export component EditorPane inherits Rectangle {
                                         Text {
                                             text: root.folder-name != "" ? root.folder-name : "All Notes";
                                             color: Theme.text-secondary;
-                                            font-size: 11.5px;
+                                            font-size: 11px;
                                             font-weight: 500;
                                             vertical-alignment: center;
 
@@ -775,13 +756,13 @@ export component EditorPane inherits Rectangle {
                                     border-radius: 10px;
                                     background: root.save-status == "Saving…"
                                         ? Theme.bg-banner
-                                        : Theme.bg-capsule;
+                                        : Theme.bg-meta-pill;
                                     border-width: 1px;
                                     border-color: root.save-status == "Saving…"
                                         ? Theme.accent
-                                        : Theme.border-capsule;
-                                    opacity: root.save-status == "Saving…" ? 1.0 : 0.85;
-                                    transform-scale: root.save-status == "Saving…" ? 1.04 : 1.0;
+                                        : Theme.border-subtle;
+                                    opacity: root.save-status == "Saving…" ? 1.0 : 0.78;
+                                    transform-scale: root.save-status == "Saving…" ? 1.03 : 1.0;
 
                                     animate background { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
                                     animate border-color { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
@@ -797,8 +778,8 @@ export component EditorPane inherits Rectangle {
                                         if root.save-status == "Saved": VerticalLayout {
                                             alignment: center;
                                             IconSlot {
-                                                slot-width: 11px;
-                                                slot-height: 11px;
+                                                slot-width: 10px;
+                                                slot-height: 10px;
                                                 CheckIcon {
                                                     size: 10px;
                                                     icon-color: Theme.success;
@@ -809,7 +790,7 @@ export component EditorPane inherits Rectangle {
                                         Text {
                                             text: root.save-status;
                                             color: root.save-status == "Saving…" ? Theme.accent : Theme.text-tertiary;
-                                            font-size: 11px;
+                                            font-size: 10.5px;
                                             font-weight: 500;
                                             vertical-alignment: center;
 
@@ -823,8 +804,8 @@ export component EditorPane inherits Rectangle {
 
                     // Compact contextual Active Link Pill when caret sits inside a link
                     if root.fmt.has-link && !root.is-deleted: HorizontalLayout {
-                        padding-top: 4px;
-                        padding-bottom: 2px;
+                        padding-top: 2px;
+                        padding-bottom: 4px;
                         padding-left: 20px;
                         padding-right: 20px;
                         alignment: center;
@@ -835,8 +816,8 @@ export component EditorPane inherits Rectangle {
                             background: Theme.bg-capsule;
                             border-width: 1px;
                             border-color: Theme.border-capsule;
-                            drop-shadow-blur: 10px;
-                            drop-shadow-offset-y: 2px;
+                            drop-shadow-blur: 14px;
+                            drop-shadow-offset-y: 3px;
                             drop-shadow-color: Theme.shadow-capsule;
 
                             HorizontalLayout {
@@ -928,11 +909,11 @@ export component EditorPane inherits Rectangle {
                         }
                     }
 
-                    // Native HiDPI cosmic-text + tiny-skia rich editing surface
+                    // Native HiDPI cosmic-text + tiny-skia rich editing surface (full bottom bleed)
                     canvas-box := Rectangle {
                         vertical-stretch: 1;
                         clip: true;
-                        background: Theme.bg-editor;
+                        background: Theme.bg-canvas;
 
                         animate background { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
 
@@ -1004,7 +985,19 @@ export component EditorPane inherits Rectangle {
                             }
                         }
 
-                        // Minimal native overlay scrollbar when content overflows viewport
+                        // Soft Liquid Glass scroll-edge fade when scrolled (text glides smoothly beneath toolbar)
+                        Rectangle {
+                            x: 0px;
+                            y: 0px;
+                            width: parent.width;
+                            height: 24px;
+                            opacity: root.canvas-scroll-y > 2px ? 1.0 : 0.0;
+                            background: @linear-gradient(180deg, Theme.bg-canvas 0%, transparent 100%);
+
+                            animate opacity { duration: 180ms; easing: ease-out; }
+                        }
+
+                        // Ultra-thin auto-fading overlay scrollbar (zero gutter space reserved)
                         if root.canvas-content-height > root.canvas-viewport-height + 2px: scrollbar-track := Rectangle {
                             property <length> max-scroll: max(1px, root.canvas-content-height - root.canvas-viewport-height);
                             property <length> track-h: max(1px, parent.height - 16px);
@@ -1017,7 +1010,7 @@ export component EditorPane inherits Rectangle {
 
                             x: parent.width - 12px;
                             y: 8px;
-                            width: 10px;
+                            width: 12px;
                             height: self.track-h;
                             background: transparent;
 
@@ -1037,21 +1030,23 @@ export component EditorPane inherits Rectangle {
                             }
 
                             Rectangle {
-                                x: 2px;
+                                x: sb-ta.has-hover || sb-ta.pressed ? 3px : 5px;
                                 y: scrollbar-track.thumb-y;
                                 width: sb-ta.has-hover || sb-ta.pressed ? 6px : 4px;
                                 height: scrollbar-track.thumb-h;
                                 border-radius: 3px;
                                 background: sb-ta.pressed ? Theme.accent
-                                          : sb-ta.has-hover ? Theme.text-secondary
-                                          : Theme.border;
+                                          : sb-ta.has-hover ? Theme.scrollbar-thumb-hover
+                                          : Theme.scrollbar-thumb;
+                                opacity: sb-ta.has-hover || sb-ta.pressed ? 1.0 : 0.0;
 
                                 animate width { duration: 140ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+                                animate opacity { duration: 220ms; easing: ease-out; }
                                 animate background { duration: 160ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
                             }
                         }
 
-                        // Floating In-Note Find & Replace Bar (Ctrl+F)
+                        // Floating In-Note Find & Replace Glass Sheet (Ctrl+F)
                         Rectangle {
                             visible: self.opacity > 0.01;
                             opacity: root.find-bar-open ? 1.0 : 0.0;
@@ -1059,12 +1054,12 @@ export component EditorPane inherits Rectangle {
                             y: root.find-bar-open ? 6px : -10px;
                             width: min(376px, parent.width - 24px);
                             height: (root.find-replace-expanded && !root.is-deleted) ? 84px : 44px;
-                            border-radius: Theme.radius-lg;
+                            border-radius: Theme.radius-popover;
                             background: Theme.bg-popover;
                             border-width: 1px;
                             border-color: Theme.border-popover;
-                            drop-shadow-blur: 22px;
-                            drop-shadow-offset-y: 6px;
+                            drop-shadow-blur: 26px;
+                            drop-shadow-offset-y: 8px;
                             drop-shadow-color: Theme.shadow-popover;
                             transform-scale: root.find-bar-open ? 1.0 : 0.96;
 
@@ -1074,7 +1069,15 @@ export component EditorPane inherits Rectangle {
                             animate transform-scale { duration: 180ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
                             animate background { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
 
-                            // Absorb clicks inside the Find bar so canvas-touch isn't triggered
+                            Rectangle {
+                                x: 14px;
+                                y: 1px;
+                                width: max(0px, parent.width - 28px);
+                                height: 1px;
+                                background: Theme.popover-top-sheen;
+                                opacity: 0.8;
+                            }
+
                             TouchArea { enabled: root.find-bar-open; }
 
                             VerticalLayout {
@@ -1112,16 +1115,16 @@ export component EditorPane inherits Rectangle {
                                     Rectangle {
                                         horizontal-stretch: 1;
                                         height: 30px;
-                                        border-radius: 9px;
-                                        background: Theme.bg-input;
+                                        border-radius: 15px;
+                                        background: find-input.has-focus ? Theme.bg-input-focus : Theme.bg-input;
                                         border-width: find-input.has-focus ? 1.5px : 1px;
-                                        border-color: find-input.has-focus ? Theme.accent : Theme.border-capsule;
+                                        border-color: find-input.has-focus ? Theme.accent : Theme.border-subtle;
 
                                         animate border-color { duration: 160ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
 
                                         HorizontalLayout {
-                                            padding-left: 8px;
-                                            padding-right: 8px;
+                                            padding-left: 10px;
+                                            padding-right: 9px;
                                             spacing: 6px;
                                             alignment: stretch;
 
@@ -1218,16 +1221,16 @@ export component EditorPane inherits Rectangle {
                                     Rectangle {
                                         horizontal-stretch: 1;
                                         height: 30px;
-                                        border-radius: 9px;
-                                        background: Theme.bg-input;
+                                        border-radius: 15px;
+                                        background: replace-input.has-focus ? Theme.bg-input-focus : Theme.bg-input;
                                         border-width: replace-input.has-focus ? 1.5px : 1px;
-                                        border-color: replace-input.has-focus ? Theme.accent : Theme.border-capsule;
+                                        border-color: replace-input.has-focus ? Theme.accent : Theme.border-subtle;
 
                                         animate border-color { duration: 160ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
 
                                         HorizontalLayout {
-                                            padding-left: 9px;
-                                            padding-right: 8px;
+                                            padding-left: 10px;
+                                            padding-right: 9px;
 
                                             Rectangle {
                                                 horizontal-stretch: 1;
@@ -1260,20 +1263,20 @@ export component EditorPane inherits Rectangle {
 
                                     Rectangle {
                                         height: 28px;
-                                        border-radius: 8px;
+                                        border-radius: 14px;
                                         background: rep-ta.pressed ? Theme.bg-capsule-active
                                                   : rep-ta.has-hover ? Theme.bg-hover
                                                   : Theme.bg-input;
                                         border-width: 1px;
-                                        border-color: Theme.border-capsule;
+                                        border-color: Theme.border-subtle;
 
                                         rep-ta := TouchArea {
                                             mouse-cursor: pointer;
                                             clicked => { root.replace-current(root.replace-query); }
                                         }
                                         HorizontalLayout {
-                                            padding-left: 9px;
-                                            padding-right: 9px;
+                                            padding-left: 10px;
+                                            padding-right: 10px;
                                             alignment: center;
                                             Text {
                                                 text: "Replace";
@@ -1287,7 +1290,7 @@ export component EditorPane inherits Rectangle {
 
                                     Rectangle {
                                         height: 28px;
-                                        border-radius: 8px;
+                                        border-radius: 14px;
                                         background: repall-ta.pressed ? Theme.accent-hover
                                                   : repall-ta.has-hover ? Theme.accent-hover
                                                   : Theme.accent;
@@ -1297,8 +1300,8 @@ export component EditorPane inherits Rectangle {
                                             clicked => { root.replace-all(root.replace-query); }
                                         }
                                         HorizontalLayout {
-                                            padding-left: 9px;
-                                            padding-right: 9px;
+                                            padding-left: 10px;
+                                            padding-right: 10px;
                                             alignment: center;
                                             Text {
                                                 text: "All";
@@ -1312,59 +1315,45 @@ export component EditorPane inherits Rectangle {
                                 }
                             }
                         }
-                    }
 
-                    // Airy borderless status footer
-                    Rectangle {
-                        height: 30px;
-                        background: transparent;
+                        // Clean, distraction-free corner: ONLY a tiny quiet word/char count when toggled on
+                        // (zero permanent footer bar or shortcut cheat-sheet)
+                        wc-corner := Rectangle {
+                            width: wc-row.preferred-width;
+                            x: parent.width - self.width - 16px;
+                            y: parent.height - self.height - 12px;
+                            height: 20px;
+                            border-radius: 10px;
+                            background: wc-pill-ta.has-hover ? Theme.bg-hover : transparent;
+                            opacity: root.show-word-count
+                                ? (wc-pill-ta.has-hover ? 0.95 : 0.56)
+                                : (wc-pill-ta.has-hover ? 0.72 : 0.0);
 
-                        HorizontalLayout {
-                            padding-left: 20px;
-                            padding-right: 16px;
-                            alignment: space-between;
+                            animate background { duration: 160ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+                            animate opacity { duration: 180ms; easing: ease-out; }
 
-                            Text {
-                                text: "Ctrl+N New  ·  Ctrl+F Find  ·  Ctrl+Shift+F Search  ·  Ctrl+\\ Sidebar";
-                                color: Theme.text-tertiary;
-                                font-size: 11px;
-                                vertical-alignment: center;
-
-                                animate color { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+                            wc-pill-ta := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.toggle-word-count(); }
                             }
 
-                            VerticalLayout {
+                            wc-row := HorizontalLayout {
+                                padding-left: 8px;
+                                padding-right: 8px;
                                 alignment: center;
-                                Rectangle {
-                                    height: 22px;
-                                    border-radius: 11px;
-                                    background: wc-pill-ta.has-hover ? Theme.bg-hover : transparent;
 
-                                    animate background { duration: 160ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+                                Text {
+                                    text: root.show-word-count
+                                        ? (root.word-count + (root.word-count == 1 ? " word" : " words")
+                                           + " · "
+                                           + root.char-count + (root.char-count == 1 ? " char" : " chars"))
+                                        : "Show count";
+                                    color: Theme.text-tertiary;
+                                    font-size: 10.5px;
+                                    font-weight: 500;
+                                    vertical-alignment: center;
 
-                                    wc-pill-ta := TouchArea {
-                                        mouse-cursor: pointer;
-                                        clicked => { root.toggle-word-count(); }
-                                    }
-
-                                    HorizontalLayout {
-                                        padding-left: 8px;
-                                        padding-right: 8px;
-                                        alignment: center;
-                                        Text {
-                                            text: root.show-word-count
-                                                ? (root.word-count + (root.word-count == 1 ? " word" : " words")
-                                                   + "  ·  "
-                                                   + root.char-count + (root.char-count == 1 ? " char" : " chars"))
-                                                : "Show count";
-                                            color: root.show-word-count ? Theme.text-secondary : Theme.text-tertiary;
-                                            font-size: 11px;
-                                            font-weight: 500;
-                                            vertical-alignment: center;
-
-                                            animate color { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
-                                        }
-                                    }
+                                    animate color { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
                                 }
                             }
                         }

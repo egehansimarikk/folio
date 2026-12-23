@@ -16,7 +16,7 @@ component SvgIcon inherits Rectangle {
         colorize: root.icon-color;
         image-fit: contain;
 
-        animate colorize { duration: 200ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+        animate colorize { duration: 180ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
     }
 }
 
@@ -171,7 +171,7 @@ export component IconSlot inherits Rectangle {
 export component IconButton inherits Rectangle {
     in property <bool> active: false;
     in property <bool> danger: false;
-    in property <length> btn-size: 30px;
+    in property <length> btn-size: 28px;
     in property <length> corner-radius: Theme.radius-sm;
     callback clicked();
 
@@ -182,7 +182,7 @@ export component IconButton inherits Rectangle {
               : ta.has-hover ? (danger ? Theme.danger-bg : Theme.bg-hover)
               : active ? Theme.bg-selected-nav
               : transparent;
-    transform-scale: ta.pressed ? 0.91 : (ta.has-hover ? 1.03 : 1.0);
+    transform-scale: ta.pressed ? 0.92 : (ta.has-hover ? 1.02 : 1.0);
     opacity: ta.pressed ? 0.88 : 1.0;
 
     animate background { duration: 180ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
@@ -203,7 +203,7 @@ export component IconButton inherits Rectangle {
     }
 }
 
-/// Tactile circular/capsule button crafted for floating Apple-Notes-style pill toolbar groups.
+/// Tactile circular/pill target nested inside macOS 27 Liquid Glass toolbar capsules.
 export component CapsuleButton inherits Rectangle {
     in property <bool> active: false;
     in property <bool> danger: false;
@@ -213,12 +213,12 @@ export component CapsuleButton inherits Rectangle {
 
     width: btn-width;
     height: btn-height;
-    border-radius: 14px;
+    border-radius: btn-height / 2;
     background: ta.pressed ? (danger ? Theme.danger-bg : Theme.bg-capsule-active)
               : active ? Theme.bg-capsule-active
               : ta.has-hover ? (danger ? Theme.danger-bg : Theme.bg-capsule-hover)
               : transparent;
-    transform-scale: ta.pressed ? 0.92 : (ta.has-hover ? 1.02 : 1.0);
+    transform-scale: ta.pressed ? 0.92 : 1.0;
 
     animate background { duration: 180ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
     animate transform-scale { duration: 140ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
@@ -233,6 +233,184 @@ export component CapsuleButton inherits Rectangle {
         VerticalLayout {
             alignment: center;
             @children
+        }
+    }
+}
+
+/// Layered Liquid Glass floating toolbar capsule (36px height, specular rim + top sheen + soft shadow).
+export component GlassCapsule inherits Rectangle {
+    height: Theme.capsule-height;
+    border-radius: Theme.radius-pill;
+    background: Theme.bg-capsule;
+    border-width: 1px;
+    border-color: Theme.border-capsule;
+    drop-shadow-blur: 18px;
+    drop-shadow-offset-y: 5px;
+    drop-shadow-color: Theme.shadow-capsule;
+
+    animate background { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+    animate border-color { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+
+    // Top specular glass highlight edge (1px curved inset sheen)
+    Rectangle {
+        x: 12px;
+        y: 1px;
+        width: max(0px, parent.width - 24px);
+        height: 1px;
+        background: Theme.capsule-top-sheen;
+        opacity: 0.75;
+
+        animate background { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+    }
+
+    HorizontalLayout {
+        padding-left: 4px;
+        padding-right: 4px;
+        spacing: 2px;
+        alignment: center;
+        @children
+    }
+}
+
+/// Crisp macOS traffic light window controls (12px dots, 8px spacing, unified group hover glyphs).
+export component TrafficLights inherits Rectangle {
+    callback close-clicked();
+    callback minimize-clicked();
+    callback maximize-clicked();
+
+    private property <bool> group-hover:
+        close-ta.has-hover || min-ta.has-hover || max-ta.has-hover || group-ta.has-hover;
+
+    width: 52px;
+    height: 16px;
+    background: transparent;
+
+    group-ta := TouchArea {}
+
+    HorizontalLayout {
+        spacing: 8px;
+        alignment: center;
+
+        // Close (Red)
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 12px;
+                height: 12px;
+                border-radius: 6px;
+                background: close-ta.pressed ? #e0443e : Theme.tl-close;
+                border-width: 0.75px;
+                border-color: Theme.tl-close-border;
+                transform-scale: close-ta.pressed ? 0.90 : 1.0;
+
+                animate transform-scale { duration: 110ms; easing: ease-out; }
+
+                close-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.close-clicked(); }
+                }
+
+                Path {
+                    x: 3px;
+                    y: 3px;
+                    width: 6px;
+                    height: 6px;
+                    viewbox-x: 0;
+                    viewbox-y: 0;
+                    viewbox-width: 10;
+                    viewbox-height: 10;
+                    stroke: Theme.tl-glyph;
+                    stroke-width: 1.45px;
+                    opacity: root.group-hover ? 1.0 : 0.0;
+
+                    animate opacity { duration: 120ms; easing: ease-out; }
+
+                    MoveTo { x: 1.5; y: 1.5; }
+                    LineTo { x: 8.5; y: 8.5; }
+                    MoveTo { x: 8.5; y: 1.5; }
+                    LineTo { x: 1.5; y: 8.5; }
+                }
+            }
+        }
+
+        // Minimize (Yellow)
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 12px;
+                height: 12px;
+                border-radius: 6px;
+                background: min-ta.pressed ? #d89e24 : Theme.tl-minimize;
+                border-width: 0.75px;
+                border-color: Theme.tl-minimize-border;
+                transform-scale: min-ta.pressed ? 0.90 : 1.0;
+
+                animate transform-scale { duration: 110ms; easing: ease-out; }
+
+                min-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.minimize-clicked(); }
+                }
+
+                Rectangle {
+                    x: 2.5px;
+                    y: 5.25px;
+                    width: 7px;
+                    height: 1.5px;
+                    border-radius: 0.75px;
+                    background: Theme.tl-min-glyph;
+                    opacity: root.group-hover ? 1.0 : 0.0;
+
+                    animate opacity { duration: 120ms; easing: ease-out; }
+                }
+            }
+        }
+
+        // Maximize / Zoom (Green)
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 12px;
+                height: 12px;
+                border-radius: 6px;
+                background: max-ta.pressed ? #1aab29 : Theme.tl-maximize;
+                border-width: 0.75px;
+                border-color: Theme.tl-maximize-border;
+                transform-scale: max-ta.pressed ? 0.90 : 1.0;
+
+                animate transform-scale { duration: 110ms; easing: ease-out; }
+
+                max-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.maximize-clicked(); }
+                }
+
+                Path {
+                    x: 3px;
+                    y: 3px;
+                    width: 6px;
+                    height: 6px;
+                    viewbox-x: 0;
+                    viewbox-y: 0;
+                    viewbox-width: 10;
+                    viewbox-height: 10;
+                    fill: Theme.tl-max-glyph;
+                    opacity: root.group-hover ? 1.0 : 0.0;
+
+                    animate opacity { duration: 120ms; easing: ease-out; }
+
+                    // Top-left triangle
+                    MoveTo { x: 1.2; y: 1.2; }
+                    LineTo { x: 6.4; y: 1.2; }
+                    LineTo { x: 1.2; y: 6.4; }
+                    Close {}
+                    // Bottom-right triangle
+                    MoveTo { x: 8.8; y: 8.8; }
+                    LineTo { x: 3.6; y: 8.8; }
+                    LineTo { x: 8.8; y: 3.6; }
+                    Close {}
+                }
+            }
         }
     }
 }

@@ -1,64 +1,118 @@
 export global Theme {
     in-out property <bool> dark: false;
 
-    // Layered Surfaces (soft elevation across Light & Dark)
-    out property <color> bg-sidebar:       dark ? #161618 : #f2f1ec;
-    out property <color> bg-list:          dark ? #1e1e21 : #f8f7f3;
-    out property <color> bg-editor:        dark ? #1a1a1c : #ffffff;
-    out property <color> bg-toolbar:       dark ? #232327 : #f5f4ef;
-    out property <color> bg-input:         dark ? #2a2a30 : #eceae2;
-    out property <color> bg-hover:         dark ? #ffffff10 : #0000000b;
-    out property <color> bg-selected-nav:  dark ? #303037 : #e5e3db;
-    out property <color> bg-selected-note: dark ? #473a18 : #fae8b4;
-    out property <color> bg-modal:         dark ? #25252af5 : #fffffff7;
-    out property <color> bg-scrim:         dark ? #00000099 : #00000040;
-    out property <color> bg-banner:        dark ? #362d17 : #fdf6dc;
+    // -------------------------------------------------------------------------
+    // macOS 27 Apple Notes & Liquid Glass Color System
+    // Independently calibrated for Light and Dark modes (never inverted).
+    // -------------------------------------------------------------------------
 
-    // Floating Translucent Capsule & Popover Surfaces (clean alpha-tinted glass look)
-    out property <color> bg-capsule:        dark ? #26262beb : #f5f4efeb;
-    out property <color> bg-capsule-hover:  dark ? #ffffff14 : #0000000d;
-    out property <color> bg-capsule-active: dark ? #f5c2112a : #d4960020;
-    out property <color> border-capsule:    dark ? #ffffff18 : #00000014;
-    out property <color> shadow-capsule:    dark ? #0000005c : #00000018;
+    // Window & Content Canvas Layers (calm, low-glare reading surfaces)
+    out property <color> bg-window:          dark ? #1c1c1f : #f3f2ee;
+    out property <color> bg-list:            dark ? #1e1e21 : #f5f4f0;
+    out property <color> bg-editor:          dark ? #1a1a1c : #fcfcfb;
+    out property <color> bg-canvas:          dark ? #1a1a1c : #fcfcfb;
 
-    out property <color> bg-popover:        dark ? #26262cf5 : #fffffff6;
-    out property <color> border-popover:    dark ? #ffffff1c : #00000016;
-    out property <color> shadow-popover:    dark ? #00000068 : #00000024;
+    // Outer Window Chrome Rim (for frameless CSD rounded window shell)
+    out property <color> window-border:      dark ? #ffffff1f : #00000018;
 
-    // Subtle Borders & Pane Separators (no heavy opaque chrome dividers)
-    out property <color> border:           dark ? #33333a : #e2e0d8;
-    out property <color> border-subtle:    dark ? #2a2a30 : #edece5;
-    out property <color> pane-divider:     dark ? #ffffff10 : #0000000f;
+    // Floating Inset Sidebar Glass Sheet (concentric inset panel)
+    out property <color> bg-sidebar:         dark ? #26262bf2 : #fbfbf9f5;
+    out property <color> border-sidebar:     dark ? #ffffff22 : #00000014;
+    out property <color> sidebar-top-sheen:  dark ? #ffffff18 : #ffffffeb;
+    out property <color> shadow-sidebar:     dark ? #00000070 : #0000001a;
 
-    // Accent (Apple Notes warm gold/amber)
-    out property <color> accent:           dark ? #f5c211 : #d49600;
-    out property <color> accent-hover:     dark ? #ffd646 : #b88100;
-    out property <color> accent-text:      dark ? #1a1a1c : #ffffff;
-    out property <color> selection-bg:     dark ? #66521b : #f7dc88;
+    // Floating Liquid Glass Toolbar Capsules (symmetrical 36px pills)
+    out property <color> bg-capsule:         dark ? #2b2b31ea : #ffffffec;
+    out property <color> bg-capsule-hover:   dark ? #ffffff16 : #0000000b;
+    out property <color> bg-capsule-active:  dark ? #f5c2112e : #d4930022;
+    out property <color> border-capsule:     dark ? #ffffff24 : #00000015;
+    out property <color> capsule-top-sheen:  dark ? #ffffff1a : #ffffff;
+    out property <color> shadow-capsule:     dark ? #0000006b : #0000001c;
 
-    // Typography
-    out property <color> text-primary:     dark ? #f3f3f7 : #1d1d1f;
-    out property <color> text-secondary:   dark ? #a3a3ad : #68686f;
-    out property <color> text-tertiary:    dark ? #6e6e78 : #92929a;
+    // Elevated Glass Popovers, Menus & Modals (high opacity avoids unblurred text ghosting)
+    out property <color> bg-popover:         dark ? #28282ffc : #fffffffc;
+    out property <color> border-popover:     dark ? #ffffff2a : #00000018;
+    out property <color> popover-top-sheen:  dark ? #ffffff1e : #ffffff;
+    out property <color> shadow-popover:     dark ? #00000085 : #00000028;
+    out property <color> bg-modal:           dark ? #27272efc : #fffffffc;
+    out property <color> bg-scrim:           dark ? #00000088 : #00000038;
 
-    // Semantic
-    out property <color> danger:           dark ? #ff5c54 : #d1342b;
-    out property <color> danger-bg:        dark ? #3d1f20 : #fdeceb;
-    out property <color> success:          dark ? #4cd964 : #248a3d;
+    // Recessed Inputs, Pill Controls & Banners
+    out property <color> bg-input:           dark ? #161619cc : #0000000b;
+    out property <color> bg-input-focus:     dark ? #1a1a1fe8 : #ffffffea;
+    out property <color> bg-hover:           dark ? #ffffff10 : #00000009;
+    out property <color> bg-selected-nav:    dark ? #ffffff18 : #00000010;
+    out property <color> bg-banner:          dark ? #322b18e8 : #fcf3d4f0;
+    out property <color> bg-meta-pill:       dark ? #ffffff0d : #00000007;
+
+    // Refined macOS 27 Note Selection Surface
+    // Dark: crisp elevated slate glass with subtle top lift, clean specular rim, and amber accent indicator (zero muddy olive-brown).
+    // Light: luminous soft Apple Notes honey-amber wash with clean golden rim.
+    out property <brush> bg-selected-note:   dark
+        ? @linear-gradient(180deg, #323239f5 0%, #2a2a30f5 100%)
+        : @linear-gradient(180deg, #fde8a6cc 0%, #f8dc82ba 100%);
+    out property <color> border-selected-note: dark ? #ffffff24 : #d493003a;
+    out property <color> selected-note-indicator: dark ? #f5c211 : #d49300;
+    out property <color> selected-note-snippet:   dark ? #a8a8b4 : #4b4840;
+    out property <color> selected-note-time:      dark ? #dcdce4 : #2e2b24;
+
+    // Delicate Hairlines & Subtle Contours (zero heavy chrome borders)
+    out property <color> border:             dark ? #ffffff1c : #00000014;
+    out property <color> border-subtle:      dark ? #ffffff12 : #0000000c;
+    out property <color> pane-divider:       dark ? #ffffff10 : #0000000d;
+    out property <color> hairline:           dark ? #ffffff0e : #0000000d;
+
+    // Overlay Scrollbar Thumb
+    out property <color> scrollbar-thumb:        dark ? #ffffff36 : #0000002c;
+    out property <color> scrollbar-thumb-hover:  dark ? #ffffff5c : #0000004d;
+
+    // Accent (Apple Notes Warm Gold / Amber)
+    out property <color> accent:             dark ? #f5c211 : #d49300;
+    out property <color> accent-hover:       dark ? #ffd43b : #b87e00;
+    out property <color> accent-text:        dark ? #18181b : #ffffff;
+    out property <color> selection-bg:       dark ? #735c1db8 : #f7dc88b8;
+
+    // Typography Hierarchy
+    out property <color> text-primary:       dark ? #f5f5f7 : #1d1d1f;
+    out property <color> text-secondary:     dark ? #a1a1aa : #63636a;
+    out property <color> text-tertiary:      dark ? #6e6e78 : #8e8e96;
+
+    // Semantic Status
+    out property <color> danger:             dark ? #ff5c54 : #d1342b;
+    out property <color> danger-bg:          dark ? #ff5c5424 : #d1342b16;
+    out property <color> success:            dark ? #4cd964 : #248a3d;
+
+    // macOS Traffic Light Controls
+    out property <color> tl-close:           #ff5f57;
+    out property <color> tl-close-border:    #e0443e;
+    out property <color> tl-minimize:        #febc2e;
+    out property <color> tl-minimize-border: #d89e24;
+    out property <color> tl-maximize:        #28c840;
+    out property <color> tl-maximize-border: #1aab29;
+    out property <color> tl-glyph:           #4d0000c8;
+    out property <color> tl-min-glyph:       #6b4400c8;
+    out property <color> tl-max-glyph:       #004d00c8;
 
     // Highlight Swatches (synced with folio-editor palette)
-    out property <color> hl-yellow:        dark ? #d4ad2a : #f5d442;
-    out property <color> hl-green:         dark ? #3ca35d : #6cd485;
-    out property <color> hl-blue:          dark ? #4287d6 : #70b5ff;
-    out property <color> hl-pink:          dark ? #cf518a : #f58cb9;
-    out property <color> hl-purple:        dark ? #9366d4 : #ba94f5;
-    out property <color> hl-orange:        dark ? #d98236 : #f7aa5e;
+    out property <color> hl-yellow:          dark ? #d4ad2a : #f5d442;
+    out property <color> hl-green:           dark ? #3ca35d : #6cd485;
+    out property <color> hl-blue:            dark ? #4287d6 : #70b5ff;
+    out property <color> hl-pink:            dark ? #cf518a : #f58cb9;
+    out property <color> hl-purple:          dark ? #9366d4 : #ba94f5;
+    out property <color> hl-orange:          dark ? #d98236 : #f7aa5e;
 
-    // Refined Radii (softer modern Apple Notes proportions)
-    out property <length> radius-sm:   8px;
-    out property <length> radius-md:   11px;
-    out property <length> radius-lg:   15px;
-    out property <length> radius-pill: 18px;
+    // Concentric Corner Radius Math (inner = outer - inset)
+    out property <length> radius-window:     24px;
+    out property <length> sidebar-inset:     10px;
+    out property <length> radius-sidebar:    14px; // 24 - 10
+    out property <length> radius-popover:    15px;
+    out property <length> radius-lg:         15px;
+    out property <length> radius-card:       11px;
+    out property <length> radius-md:         10px;
+    out property <length> radius-nav:        9px;
+    out property <length> radius-sm:         8px;
+    out property <length> radius-pill:       18px; // 36px capsule height / 2
+    out property <length> capsule-height:    36px;
 }
 
 export struct FolderRow {

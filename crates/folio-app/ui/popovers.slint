@@ -26,8 +26,8 @@ component PopoverRow inherits Rectangle {
     in property <bool> disabled: false;
     callback clicked();
 
-    height: 34px;
-    border-radius: Theme.radius-sm;
+    height: 33px;
+    border-radius: Theme.radius-nav;
     opacity: disabled ? 0.42 : 1.0;
     background: disabled ? transparent
               : ta.pressed ? (danger ? Theme.danger-bg : Theme.bg-capsule-active)
@@ -103,14 +103,14 @@ component StyleTile inherits Rectangle {
     in property <bool> active: false;
     callback clicked();
 
-    height: 34px;
-    border-radius: Theme.radius-sm;
+    height: 33px;
+    border-radius: Theme.radius-nav;
     background: ta.pressed ? Theme.bg-capsule-active
               : active ? Theme.bg-capsule-active
               : ta.has-hover ? Theme.bg-hover
               : transparent;
     border-width: active ? 1px : 0px;
-    border-color: Theme.accent;
+    border-color: Theme.border-selected-note;
     transform-scale: ta.pressed ? 0.96 : 1.0;
 
     animate background { duration: 160ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
@@ -156,8 +156,8 @@ component MarkPill inherits Rectangle {
     callback clicked();
 
     horizontal-stretch: 1;
-    height: 32px;
-    border-radius: Theme.radius-sm;
+    height: 31px;
+    border-radius: Theme.radius-nav;
     background: ta.pressed ? Theme.bg-capsule-active
               : active ? Theme.accent
               : ta.has-hover ? Theme.bg-hover
@@ -245,12 +245,12 @@ component HighlightSwatch inherits Rectangle {
 export component FormatPopover inherits Rectangle {
     in property <bool> open: false;
     in property <length> anchor-x: 400px;
-    in property <length> anchor-y: 56px;
+    in property <length> anchor-y: 54px;
     in property <FormattingState> fmt;
 
-    callback set-block-style(string);   // "title" | "heading" | "subheading" | "body" | "monospaced"
-    callback toggle-mark(string);       // "bold" | "italic" | "underline" | "strikethrough" | "code"
-    callback set-highlight(string);     // "" | "yellow" | "green" | "blue" | "pink" | "purple" | "orange"
+    callback set-block-style(string);
+    callback toggle-mark(string);
+    callback set-highlight(string);
     callback open-link-popover();
     callback dismissed();
 
@@ -269,25 +269,34 @@ export component FormatPopover inherits Rectangle {
         x: clamp(root.anchor-x, 12px, max(12px, root.width - self.width - 12px));
         y: root.open ? root.anchor-y : root.anchor-y - 6px;
         width: 268px;
-        height: 296px;
-        border-radius: Theme.radius-lg;
+        height: 292px;
+        border-radius: Theme.radius-popover;
         background: Theme.bg-popover;
         border-width: 1px;
         border-color: Theme.border-popover;
-        drop-shadow-blur: 24px;
-        drop-shadow-offset-y: 8px;
+        drop-shadow-blur: 28px;
+        drop-shadow-offset-y: 10px;
         drop-shadow-color: Theme.shadow-popover;
         transform-scale: root.open ? 1.0 : 0.94;
 
-        animate y { duration: 190ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
-        animate transform-scale { duration: 190ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+        animate y { duration: 180ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+        animate transform-scale { duration: 180ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
         animate background { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
         animate border-color { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+
+        Rectangle {
+            x: 16px;
+            y: 1px;
+            width: max(0px, parent.width - 32px);
+            height: 1px;
+            background: Theme.popover-top-sheen;
+            opacity: 0.8;
+        }
 
         TouchArea { enabled: root.open; }
 
         VerticalLayout {
-            padding: 10px;
+            padding: 9px;
             spacing: 8px;
 
             // Block Styles
@@ -333,7 +342,7 @@ export component FormatPopover inherits Rectangle {
 
             Rectangle {
                 height: 1px;
-                background: Theme.pane-divider;
+                background: Theme.hairline;
             }
 
             // Inline Marks Row (B, I, U, S, </>, Link)
@@ -384,7 +393,7 @@ export component FormatPopover inherits Rectangle {
 
             Rectangle {
                 height: 1px;
-                background: Theme.pane-divider;
+                background: Theme.hairline;
             }
 
             // Highlight Color Swatch Picker
@@ -462,12 +471,12 @@ export component FormatPopover inherits Rectangle {
 export component ListPopover inherits Rectangle {
     in property <bool> open: false;
     in property <length> anchor-x: 440px;
-    in property <length> anchor-y: 56px;
+    in property <length> anchor-y: 54px;
     in property <FormattingState> fmt;
     in property <bool> auto-sort-checked: false;
 
-    callback toggle-list(string);    // "checklist" | "bulleted" | "dashed" | "numbered"
-    callback indent-list(int);       // +1 or -1
+    callback toggle-list(string);
+    callback indent-list(int);
     callback toggle-auto-sort-checked();
     callback dismissed();
 
@@ -486,19 +495,28 @@ export component ListPopover inherits Rectangle {
         x: clamp(root.anchor-x, 12px, max(12px, root.width - self.width - 12px));
         y: root.open ? root.anchor-y : root.anchor-y - 6px;
         width: 242px;
-        height: 260px;
-        border-radius: Theme.radius-lg;
+        height: 256px;
+        border-radius: Theme.radius-popover;
         background: Theme.bg-popover;
         border-width: 1px;
         border-color: Theme.border-popover;
-        drop-shadow-blur: 24px;
-        drop-shadow-offset-y: 8px;
+        drop-shadow-blur: 28px;
+        drop-shadow-offset-y: 10px;
         drop-shadow-color: Theme.shadow-popover;
         transform-scale: root.open ? 1.0 : 0.94;
 
-        animate y { duration: 190ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
-        animate transform-scale { duration: 190ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+        animate y { duration: 180ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+        animate transform-scale { duration: 180ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
         animate background { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+
+        Rectangle {
+            x: 16px;
+            y: 1px;
+            width: max(0px, parent.width - 32px);
+            height: 1px;
+            background: Theme.popover-top-sheen;
+            opacity: 0.8;
+        }
 
         TouchArea { enabled: root.open; }
 
@@ -544,7 +562,7 @@ export component ListPopover inherits Rectangle {
                 }
             }
 
-            Rectangle { height: 1px; background: Theme.pane-divider; }
+            Rectangle { height: 1px; background: Theme.hairline; }
 
             // Indent / Outdent pair
             HorizontalLayout {
@@ -555,7 +573,7 @@ export component ListPopover inherits Rectangle {
                 Rectangle {
                     horizontal-stretch: 1;
                     height: 30px;
-                    border-radius: Theme.radius-sm;
+                    border-radius: Theme.radius-nav;
                     background: out-ta.pressed ? Theme.bg-capsule-active
                               : out-ta.has-hover ? Theme.bg-hover
                               : Theme.bg-input;
@@ -584,7 +602,7 @@ export component ListPopover inherits Rectangle {
                 Rectangle {
                     horizontal-stretch: 1;
                     height: 30px;
-                    border-radius: Theme.radius-sm;
+                    border-radius: Theme.radius-nav;
                     background: in-ta.pressed ? Theme.bg-capsule-active
                               : in-ta.has-hover ? Theme.bg-hover
                               : Theme.bg-input;
@@ -611,12 +629,12 @@ export component ListPopover inherits Rectangle {
                 }
             }
 
-            Rectangle { height: 1px; background: Theme.pane-divider; }
+            Rectangle { height: 1px; background: Theme.hairline; }
 
             // Auto-sort checked items toggle row
             Rectangle {
-                height: 34px;
-                border-radius: Theme.radius-sm;
+                height: 33px;
+                border-radius: Theme.radius-nav;
                 background: sort-cb-ta.has-hover ? Theme.bg-hover : transparent;
 
                 sort-cb-ta := TouchArea {
@@ -676,7 +694,7 @@ export component ListPopover inherits Rectangle {
 export component BlocksPopover inherits Rectangle {
     in property <bool> open: false;
     in property <length> anchor-x: 500px;
-    in property <length> anchor-y: 56px;
+    in property <length> anchor-y: 54px;
     in property <FormattingState> fmt;
 
     callback toggle-code-block();
@@ -699,19 +717,28 @@ export component BlocksPopover inherits Rectangle {
         x: clamp(root.anchor-x, 12px, max(12px, root.width - self.width - 12px));
         y: root.open ? root.anchor-y : root.anchor-y - 6px;
         width: 210px;
-        height: 124px;
-        border-radius: Theme.radius-lg;
+        height: 122px;
+        border-radius: Theme.radius-popover;
         background: Theme.bg-popover;
         border-width: 1px;
         border-color: Theme.border-popover;
-        drop-shadow-blur: 24px;
-        drop-shadow-offset-y: 8px;
+        drop-shadow-blur: 28px;
+        drop-shadow-offset-y: 10px;
         drop-shadow-color: Theme.shadow-popover;
         transform-scale: root.open ? 1.0 : 0.94;
 
-        animate y { duration: 190ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
-        animate transform-scale { duration: 190ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+        animate y { duration: 180ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+        animate transform-scale { duration: 180ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
         animate background { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+
+        Rectangle {
+            x: 16px;
+            y: 1px;
+            width: max(0px, parent.width - 32px);
+            height: 1px;
+            background: Theme.popover-top-sheen;
+            opacity: 0.8;
+        }
 
         TouchArea { enabled: root.open; }
 
@@ -753,7 +780,7 @@ export component BlocksPopover inherits Rectangle {
 export component TablePopover inherits Rectangle {
     in property <bool> open: false;
     in property <length> anchor-x: 470px;
-    in property <length> anchor-y: 56px;
+    in property <length> anchor-y: 54px;
     in property <int> table-rows: 2;
     in property <int> table-cols: 2;
 
@@ -781,19 +808,28 @@ export component TablePopover inherits Rectangle {
         x: clamp(root.anchor-x, 12px, max(12px, root.width - self.width - 12px));
         y: root.open ? root.anchor-y : root.anchor-y - 6px;
         width: 224px;
-        height: 312px;
-        border-radius: Theme.radius-lg;
+        height: 306px;
+        border-radius: Theme.radius-popover;
         background: Theme.bg-popover;
         border-width: 1px;
         border-color: Theme.border-popover;
-        drop-shadow-blur: 24px;
-        drop-shadow-offset-y: 8px;
+        drop-shadow-blur: 28px;
+        drop-shadow-offset-y: 10px;
         drop-shadow-color: Theme.shadow-popover;
         transform-scale: root.open ? 1.0 : 0.94;
 
-        animate y { duration: 190ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
-        animate transform-scale { duration: 190ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+        animate y { duration: 180ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+        animate transform-scale { duration: 180ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
         animate background { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+
+        Rectangle {
+            x: 16px;
+            y: 1px;
+            width: max(0px, parent.width - 32px);
+            height: 1px;
+            background: Theme.popover-top-sheen;
+            opacity: 0.8;
+        }
 
         TouchArea { enabled: root.open; }
 
@@ -845,7 +881,7 @@ export component TablePopover inherits Rectangle {
                 TableIcon { size: 14px; icon-color: Theme.text-secondary; }
             }
 
-            Rectangle { height: 1px; background: Theme.pane-divider; }
+            Rectangle { height: 1px; background: Theme.hairline; }
 
             PopoverRow {
                 label: "Remove Row";
@@ -898,20 +934,29 @@ export component LinkPopover inherits Rectangle {
 
     Rectangle {
         x: (parent.width - self.width) / 2;
-        y: (parent.height - self.height) / 2 + (root.open ? 0px : 10px);
+        y: (parent.height - self.height) / 2 + (root.open ? 0px : 8px);
         width: 396px;
         height: 222px;
-        border-radius: Theme.radius-lg;
+        border-radius: Theme.radius-popover;
         background: Theme.bg-popover;
         border-width: 1px;
         border-color: Theme.border-popover;
-        drop-shadow-blur: 28px;
-        drop-shadow-offset-y: 10px;
+        drop-shadow-blur: 30px;
+        drop-shadow-offset-y: 12px;
         drop-shadow-color: Theme.shadow-popover;
-        transform-scale: root.open ? 1.0 : 0.94;
+        transform-scale: root.open ? 1.0 : 0.95;
 
-        animate y { duration: 200ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
-        animate transform-scale { duration: 200ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+        animate y { duration: 190ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+        animate transform-scale { duration: 190ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+
+        Rectangle {
+            x: 16px;
+            y: 1px;
+            width: max(0px, parent.width - 32px);
+            height: 1px;
+            background: Theme.popover-top-sheen;
+            opacity: 0.8;
+        }
 
         TouchArea { enabled: root.open; }
 
@@ -965,7 +1010,7 @@ export component LinkPopover inherits Rectangle {
             Rectangle {
                 height: 36px;
                 border-radius: Theme.radius-md;
-                background: Theme.bg-input;
+                background: url-input.has-focus ? Theme.bg-input-focus : Theme.bg-input;
                 border-width: url-input.has-focus ? 1.5px : 1px;
                 border-color: url-input.has-focus ? Theme.accent : Theme.border;
 
@@ -1014,7 +1059,7 @@ export component LinkPopover inherits Rectangle {
             Rectangle {
                 height: 36px;
                 border-radius: Theme.radius-md;
-                background: Theme.bg-input;
+                background: lbl-input.has-focus ? Theme.bg-input-focus : Theme.bg-input;
                 border-width: lbl-input.has-focus ? 1.5px : 1px;
                 border-color: lbl-input.has-focus ? Theme.accent : Theme.border;
 
@@ -1059,7 +1104,7 @@ export component LinkPopover inherits Rectangle {
 
                 if root.editing-existing: Rectangle {
                     height: 32px;
-                    border-radius: Theme.radius-md;
+                    border-radius: 16px;
                     background: rm-ta.has-hover ? Theme.danger-bg : transparent;
 
                     rm-ta := TouchArea {
@@ -1087,7 +1132,7 @@ export component LinkPopover inherits Rectangle {
 
                     Rectangle {
                         height: 32px;
-                        border-radius: Theme.radius-md;
+                        border-radius: 16px;
                         background: can-ta.has-hover ? Theme.bg-selected-nav : Theme.bg-hover;
 
                         can-ta := TouchArea {
@@ -1110,7 +1155,7 @@ export component LinkPopover inherits Rectangle {
 
                     Rectangle {
                         height: 32px;
-                        border-radius: Theme.radius-md;
+                        border-radius: 16px;
                         background: app-ta.has-hover ? Theme.accent-hover : Theme.accent;
 
                         app-ta := TouchArea {

@@ -1,4 +1,3 @@
-import { ScrollView } from "std-widgets.slint";
 import { Theme, MoveTargetRow } from "theme.slint";
 import { CheckIcon, FolderIcon, AllNotesIcon, IconSlot } from "icons.slint";
 
@@ -8,12 +7,12 @@ component ModalButton inherits Rectangle {
     in property <bool> danger: false;
     callback clicked();
 
-    height: 34px;
-    border-radius: Theme.radius-md;
+    height: 32px;
+    border-radius: 16px;
     background: primary ? (ta.pressed ? Theme.accent-hover : ta.has-hover ? Theme.accent-hover : Theme.accent)
               : danger ? (ta.pressed ? #a32018 : ta.has-hover ? #b9261e : Theme.danger)
               : (ta.pressed ? Theme.bg-selected-nav : ta.has-hover ? Theme.bg-selected-nav : Theme.bg-hover);
-    transform-scale: ta.pressed ? 0.95 : (ta.has-hover ? 1.02 : 1.0);
+    transform-scale: ta.pressed ? 0.95 : 1.0;
 
     animate background { duration: 160ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
     animate transform-scale { duration: 120ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
@@ -57,7 +56,7 @@ export component FolderNameDialog inherits Rectangle {
     opacity: root.open ? 1.0 : 0.0;
     background: Theme.bg-scrim;
 
-    animate opacity { duration: 200ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+    animate opacity { duration: 190ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
 
     TouchArea {
         enabled: root.open;
@@ -66,22 +65,31 @@ export component FolderNameDialog inherits Rectangle {
 
     Rectangle {
         x: (parent.width - self.width) / 2;
-        y: (parent.height - self.height) / 2 + (root.open ? 0px : 10px);
+        y: (parent.height - self.height) / 2 + (root.open ? 0px : 8px);
         width: 380px;
         height: error-message != "" ? 186px : 162px;
-        border-radius: Theme.radius-lg;
+        border-radius: Theme.radius-popover;
         background: Theme.bg-modal;
         border-width: 1px;
         border-color: Theme.border-popover;
-        drop-shadow-blur: 28px;
-        drop-shadow-offset-y: 10px;
+        drop-shadow-blur: 30px;
+        drop-shadow-offset-y: 12px;
         drop-shadow-color: Theme.shadow-popover;
-        transform-scale: root.open ? 1.0 : 0.94;
+        transform-scale: root.open ? 1.0 : 0.95;
 
-        animate y { duration: 210ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
-        animate transform-scale { duration: 210ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+        animate y { duration: 190ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+        animate transform-scale { duration: 190ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
         animate background { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
         animate border-color { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+
+        Rectangle {
+            x: 16px;
+            y: 1px;
+            width: max(0px, parent.width - 32px);
+            height: 1px;
+            background: Theme.popover-top-sheen;
+            opacity: 0.8;
+        }
 
         // Absorb clicks inside modal card
         TouchArea { enabled: root.open; }
@@ -100,15 +108,15 @@ export component FolderNameDialog inherits Rectangle {
             Rectangle {
                 height: 36px;
                 border-radius: Theme.radius-md;
-                background: Theme.bg-input;
+                background: name-input.has-focus ? Theme.bg-input-focus : Theme.bg-input;
                 border-width: 1.5px;
                 border-color: name-input.has-focus ? Theme.accent : Theme.border;
 
                 animate border-color { duration: 180ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
 
                 HorizontalLayout {
-                    padding-left: 10px;
-                    padding-right: 10px;
+                    padding-left: 11px;
+                    padding-right: 11px;
 
                     Rectangle {
                         horizontal-stretch: 1;
@@ -176,7 +184,7 @@ export component ConfirmDialog inherits Rectangle {
     opacity: root.open ? 1.0 : 0.0;
     background: Theme.bg-scrim;
 
-    animate opacity { duration: 200ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+    animate opacity { duration: 190ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
 
     TouchArea {
         enabled: root.open;
@@ -185,22 +193,31 @@ export component ConfirmDialog inherits Rectangle {
 
     Rectangle {
         x: (parent.width - self.width) / 2;
-        y: (parent.height - self.height) / 2 + (root.open ? 0px : 10px);
+        y: (parent.height - self.height) / 2 + (root.open ? 0px : 8px);
         width: 400px;
         height: 176px;
-        border-radius: Theme.radius-lg;
+        border-radius: Theme.radius-popover;
         background: Theme.bg-modal;
         border-width: 1px;
         border-color: Theme.border-popover;
-        drop-shadow-blur: 28px;
-        drop-shadow-offset-y: 10px;
+        drop-shadow-blur: 30px;
+        drop-shadow-offset-y: 12px;
         drop-shadow-color: Theme.shadow-popover;
-        transform-scale: root.open ? 1.0 : 0.94;
+        transform-scale: root.open ? 1.0 : 0.95;
 
-        animate y { duration: 210ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
-        animate transform-scale { duration: 210ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+        animate y { duration: 190ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+        animate transform-scale { duration: 190ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
         animate background { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
         animate border-color { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+
+        Rectangle {
+            x: 16px;
+            y: 1px;
+            width: max(0px, parent.width - 32px);
+            height: 1px;
+            background: Theme.popover-top-sheen;
+            opacity: 0.8;
+        }
 
         TouchArea { enabled: root.open; }
 
@@ -254,7 +271,7 @@ export component MoveFolderDialog inherits Rectangle {
     opacity: root.open ? 1.0 : 0.0;
     background: Theme.bg-scrim;
 
-    animate opacity { duration: 200ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+    animate opacity { duration: 190ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
 
     TouchArea {
         enabled: root.open;
@@ -263,22 +280,31 @@ export component MoveFolderDialog inherits Rectangle {
 
     Rectangle {
         x: (parent.width - self.width) / 2;
-        y: (parent.height - self.height) / 2 + (root.open ? 0px : 10px);
+        y: (parent.height - self.height) / 2 + (root.open ? 0px : 8px);
         width: 360px;
         height: 360px;
-        border-radius: Theme.radius-lg;
+        border-radius: Theme.radius-popover;
         background: Theme.bg-modal;
         border-width: 1px;
         border-color: Theme.border-popover;
-        drop-shadow-blur: 28px;
-        drop-shadow-offset-y: 10px;
+        drop-shadow-blur: 30px;
+        drop-shadow-offset-y: 12px;
         drop-shadow-color: Theme.shadow-popover;
-        transform-scale: root.open ? 1.0 : 0.94;
+        transform-scale: root.open ? 1.0 : 0.95;
 
-        animate y { duration: 210ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
-        animate transform-scale { duration: 210ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+        animate y { duration: 190ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+        animate transform-scale { duration: 190ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
         animate background { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
         animate border-color { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+
+        Rectangle {
+            x: 16px;
+            y: 1px;
+            width: max(0px, parent.width - 32px);
+            height: 1px;
+            background: Theme.popover-top-sheen;
+            opacity: 0.8;
+        }
 
         TouchArea { enabled: root.open; }
 
@@ -293,70 +319,80 @@ export component MoveFolderDialog inherits Rectangle {
                 font-weight: 700;
             }
 
-            ScrollView {
+            Rectangle {
                 vertical-stretch: 1;
+                clip: true;
+                background: transparent;
 
-                VerticalLayout {
-                    spacing: 2px;
-                    alignment: start;
+                move-flick := Flickable {
+                    width: parent.width;
+                    height: parent.height;
+                    content-width: parent.width;
+                    content-height: move-col.preferred-height;
 
-                    for item in root.targets: Rectangle {
-                        height: 34px;
-                        border-radius: Theme.radius-md;
-                        background: item-ta.pressed ? Theme.bg-selected-nav
-                                  : item.is-current ? Theme.bg-selected-nav
-                                  : item-ta.has-hover ? Theme.bg-hover
-                                  : transparent;
-                        transform-scale: item-ta.pressed ? 0.985 : 1.0;
+                    move-col := VerticalLayout {
+                        width: parent.width;
+                        spacing: 2px;
+                        alignment: start;
 
-                        animate background { duration: 160ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
-                        animate transform-scale { duration: 110ms; easing: ease-out; }
+                        for item in root.targets: Rectangle {
+                            height: 33px;
+                            border-radius: Theme.radius-nav;
+                            background: item-ta.pressed ? Theme.bg-selected-nav
+                                      : item.is-current ? Theme.bg-selected-nav
+                                      : item-ta.has-hover ? Theme.bg-hover
+                                      : transparent;
+                            transform-scale: item-ta.pressed ? 0.985 : 1.0;
 
-                        item-ta := TouchArea {
-                            mouse-cursor: pointer;
-                            clicked => { root.selected-target(item.id); }
-                        }
+                            animate background { duration: 160ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+                            animate transform-scale { duration: 110ms; easing: ease-out; }
 
-                        HorizontalLayout {
-                            padding-left: 10px + (item.depth * 14px);
-                            padding-right: 10px;
-                            spacing: 8px;
-                            alignment: stretch;
+                            item-ta := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.selected-target(item.id); }
+                            }
 
-                            VerticalLayout {
-                                alignment: center;
-                                IconSlot {
-                                    slot-width: 16px;
-                                    slot-height: 16px;
-                                    if item.id == "": AllNotesIcon {
-                                        size: 14px;
-                                        icon-color: item.is-current ? Theme.accent : Theme.text-secondary;
-                                    }
-                                    if item.id != "": FolderIcon {
-                                        size: 14px;
-                                        icon-color: item.is-current ? Theme.accent : Theme.text-secondary;
+                            HorizontalLayout {
+                                padding-left: 10px + (item.depth * 14px);
+                                padding-right: 10px;
+                                spacing: 8px;
+                                alignment: stretch;
+
+                                VerticalLayout {
+                                    alignment: center;
+                                    IconSlot {
+                                        slot-width: 16px;
+                                        slot-height: 16px;
+                                        if item.id == "": AllNotesIcon {
+                                            size: 14px;
+                                            icon-color: item.is-current ? Theme.accent : Theme.text-secondary;
+                                        }
+                                        if item.id != "": FolderIcon {
+                                            size: 14px;
+                                            icon-color: item.is-current ? Theme.accent : Theme.text-secondary;
+                                        }
                                     }
                                 }
-                            }
 
-                            Text {
-                                text: item.name;
-                                color: Theme.text-primary;
-                                font-size: 13px;
-                                font-weight: item.is-current ? 600 : 400;
-                                vertical-alignment: center;
-                                overflow: elide;
-                                horizontal-stretch: 1;
-                            }
+                                Text {
+                                    text: item.name;
+                                    color: Theme.text-primary;
+                                    font-size: 13px;
+                                    font-weight: item.is-current ? 600 : 400;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                    horizontal-stretch: 1;
+                                }
 
-                            if item.is-current: VerticalLayout {
-                                alignment: center;
-                                IconSlot {
-                                    slot-width: 14px;
-                                    slot-height: 14px;
-                                    CheckIcon {
-                                        size: 14px;
-                                        icon-color: Theme.accent;
+                                if item.is-current: VerticalLayout {
+                                    alignment: center;
+                                    IconSlot {
+                                        slot-width: 14px;
+                                        slot-height: 14px;
+                                        CheckIcon {
+                                            size: 14px;
+                                            icon-color: Theme.accent;
+                                        }
                                     }
                                 }
                             }
@@ -380,7 +416,7 @@ export component SortMenuOverlay inherits Rectangle {
     in property <bool> open: false;
     in property <int> sort-order-index: 0; // 0 = Date Edited, 1 = Date Created, 2 = Title
     in property <length> anchor-x: 420px;
-    in property <length> anchor-y: 46px;
+    in property <length> anchor-y: 54px;
 
     callback select-sort(int);
     callback dismissed();
@@ -401,19 +437,28 @@ export component SortMenuOverlay inherits Rectangle {
         y: root.open ? root.anchor-y : root.anchor-y - 6px;
         width: 188px;
         height: 114px;
-        border-radius: Theme.radius-lg;
+        border-radius: Theme.radius-popover;
         background: Theme.bg-popover;
         border-width: 1px;
         border-color: Theme.border-popover;
-        drop-shadow-blur: 24px;
-        drop-shadow-offset-y: 8px;
+        drop-shadow-blur: 26px;
+        drop-shadow-offset-y: 10px;
         drop-shadow-color: Theme.shadow-popover;
-        transform-scale: root.open ? 1.0 : 0.93;
+        transform-scale: root.open ? 1.0 : 0.94;
 
         animate y { duration: 180ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
         animate transform-scale { duration: 180ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
         animate background { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
         animate border-color { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+
+        Rectangle {
+            x: 14px;
+            y: 1px;
+            width: max(0px, parent.width - 28px);
+            height: 1px;
+            background: Theme.popover-top-sheen;
+            opacity: 0.8;
+        }
 
         TouchArea { enabled: root.open; }
 
@@ -423,7 +468,7 @@ export component SortMenuOverlay inherits Rectangle {
 
             for opt[idx] in ["Date Edited", "Date Created", "Title"]: Rectangle {
                 height: 32px;
-                border-radius: Theme.radius-sm;
+                border-radius: Theme.radius-nav;
                 background: opt-ta.pressed ? Theme.bg-selected-nav
                           : opt-ta.has-hover ? Theme.bg-hover
                           : transparent;

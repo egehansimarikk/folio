@@ -59,7 +59,7 @@ impl EditorPalette {
     pub const fn light() -> Self {
         Self {
             dark: false,
-            bg: Rgba::rgb(0xff, 0xff, 0xff),
+            bg: Rgba::rgb(0xfc, 0xfc, 0xfb),
             text_primary: Rgba::rgb(0x1d, 0x1d, 0x1f),
             text_secondary: Rgba::rgb(0x68, 0x68, 0x6f),
             text_placeholder: Rgba::rgb(0x96, 0x96, 0x9e),
