@@ -1,0 +1,483 @@
+import { Theme, FolderOptionRow } from "theme.slint";
+import { CheckIcon, SmartFolderIcon, ChevronRightIcon, IconSlot } from "icons.slint";
+
+component SegButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> active: false;
+    callback clicked();
+
+    height: 26px;
+    border-radius: 7px;
+    background: root.active ? Theme.bg-capsule-active
+              : ta.has-hover ? Theme.bg-hover
+              : transparent;
+    border-width: 1px;
+    border-color: root.active ? Theme.accent : Theme.border-subtle;
+
+    animate background { duration: 130ms; easing: ease-out; }
+    animate border-color { duration: 130ms; easing: ease-out; }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+
+    HorizontalLayout {
+        padding-left: 9px;
+        padding-right: 9px;
+        alignment: center;
+        Text {
+            text: root.label;
+            color: root.active ? Theme.accent : Theme.text-secondary;
+            font-size: 11.5px;
+            font-weight: root.active ? 600 : 500;
+            vertical-alignment: center;
+        }
+    }
+}
+
+component FieldBox inherits Rectangle {
+    in property <string> placeholder: "";
+    in-out property <string> value: "";
+    callback edited(string);
+    callback accepted();
+
+    public function focus-field() {
+        inp.focus();
+    }
+
+    in property <length> box-height: 32px;
+    height: root.box-height;
+    border-radius: 8px;
+    background: inp.has-focus ? Theme.bg-input-focus : Theme.bg-input;
+    border-width: 1px;
+    border-color: inp.has-focus ? Theme.accent : Theme.border;
+
+    animate border-color { duration: 140ms; easing: ease-out; }
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        Rectangle {
+            horizontal-stretch: 1;
+            if root.value == "": Text {
+                text: root.placeholder;
+                color: Theme.text-tertiary;
+                font-size: 12.5px;
+                vertical-alignment: center;
+                width: parent.width;
+                height: parent.height;
+            }
+            inp := TextInput {
+                text <=> root.value;
+                color: Theme.text-primary;
+                selection-background-color: Theme.selection-bg;
+                selection-foreground-color: Theme.text-primary;
+                font-size: 12.5px;
+                single-line: true;
+                vertical-alignment: center;
+                width: parent.width;
+                height: parent.height;
+                edited => { root.edited(self.text); }
+                accepted => { root.accepted(); }
+            }
+        }
+    }
+}
+
+export component SmartFolderDialog inherits Rectangle {
+    in property <bool> open: false;
+    in property <string> dialog-title: "New Smart Folder";
+    in property <string> confirm-label: "Create";
+    in-out property <string> folder-name: "";
+    in property <string> error-message: "";
+    in property <int> preview-count: 0;
+
+    // 0 = All (AND), 1 = Any (OR)
+    in-out property <int> match-mode: 0;
+    // 0 = Off, 1 = Any, 2 = All, 3 = None
+    in-out property <int> tag-op: 0;
+    in-out property <string> tags-text: "";
+    // Tri-state: 0 = Off, 1 = Yes/Has/Pinned, 2 = No/None/Unpinned
+    in-out property <int> checklist-mode: 0;
+    in-out property <int> attachment-mode: 0;
+    in-out property <int> pinned-mode: 0;
+    // Recency: 0 = Off, 1 = Edited, 2 = Created
+    in-out property <int> date-mode: 0;
+    in-out property <string> date-days-text: "7";
+    // Folder scope
+    in property <[FolderOptionRow]> folder-options: [];
+    in-out property <int> folder-option-index: 0;
+    in-out property <bool> include-subfolders: true;
+    // Search substring
+    in-out property <string> search-text: "";
+
+    callback rules-changed();
+    callback confirmed();
+    callback cancelled();
+
+    public function focus-input() {
+        name-field.focus-field();
+    }
+
+    visible: root.open || self.opacity > 0.01;
+    opacity: root.open ? 1.0 : 0.0;
+    background: Theme.bg-scrim;
+
+    animate opacity { duration: 190ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+
+    TouchArea {
+        visible: root.open;
+        enabled: root.open;
+        clicked => { root.cancelled(); }
+    }
+
+    Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2 + (root.open ? 0px : 8px);
+        width: min(500px, parent.width - 40px);
+        height: min(600px, parent.height - 48px);
+        border-radius: Theme.radius-popover;
+        background: Theme.bg-modal;
+        border-width: 1px;
+        border-color: Theme.border-popover;
+        drop-shadow-blur: 32px;
+        drop-shadow-offset-y: 12px;
+        drop-shadow-color: Theme.shadow-popover;
+        transform-scale: root.open ? 1.0 : 0.96;
+
+        animate y { duration: 190ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+        animate transform-scale { duration: 190ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+
+        Rectangle {
+            x: 16px;
+            y: 1px;
+            width: max(0px, parent.width - 32px);
+            height: 1px;
+            background: Theme.popover-top-sheen;
+            opacity: 0.8;
+        }
+
+        TouchArea { visible: root.open; enabled: root.open; }
+
+        VerticalLayout {
+            padding: 20px;
+            spacing: 12px;
+
+            // Header + Live match counter pill
+            HorizontalLayout {
+                alignment: space-between;
+                spacing: 8px;
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: start;
+                    VerticalLayout {
+                        alignment: center;
+                        SmartFolderIcon { size: 17px; icon-color: Theme.accent; }
+                    }
+                    Text {
+                        text: root.dialog-title;
+                        color: Theme.text-primary;
+                        font-size: 16px;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                    }
+                }
+
+                Rectangle {
+                    height: 24px;
+                    border-radius: 12px;
+                    background: Theme.bg-banner;
+                    border-width: 1px;
+                    border-color: Theme.border-subtle;
+                    HorizontalLayout {
+                        padding-left: 10px;
+                        padding-right: 10px;
+                        alignment: center;
+                        Text {
+                            text: root.preview-count == 1
+                                ? "Matches 1 note"
+                                : "Matches " + root.preview-count + " notes";
+                            color: Theme.accent;
+                            font-size: 11px;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+            }
+
+            // Name & Match Mode
+            VerticalLayout {
+                spacing: 6px;
+                Text { text: "Name"; color: Theme.text-secondary; font-size: 11.5px; font-weight: 600; }
+                name-field := FieldBox {
+                    placeholder: "e.g., Active Work Trips";
+                    value <=> root.folder-name;
+                    accepted => { root.confirmed(); }
+                }
+            }
+
+            HorizontalLayout {
+                alignment: space-between;
+                spacing: 8px;
+                Text {
+                    text: "Match rules";
+                    color: Theme.text-secondary;
+                    font-size: 11.5px;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                }
+                HorizontalLayout {
+                    spacing: 5px;
+                    SegButton {
+                        label: "All (AND)";
+                        active: root.match-mode == 0;
+                        clicked => { root.match-mode = 0; root.rules-changed(); }
+                    }
+                    SegButton {
+                        label: "Any (OR)";
+                        active: root.match-mode == 1;
+                        clicked => { root.match-mode = 1; root.rules-changed(); }
+                    }
+                }
+            }
+
+            Rectangle { height: 1px; background: Theme.hairline; }
+
+            // Scrollable rules body
+            Flickable {
+                vertical-stretch: 1;
+                content-width: self.width;
+                content-height: rules-col.preferred-height;
+
+                rules-col := VerticalLayout {
+                    width: parent.width;
+                    spacing: 11px;
+
+                    // Tags rule
+                    VerticalLayout {
+                        spacing: 5px;
+                        HorizontalLayout {
+                            alignment: space-between;
+                            Text { text: "Tags"; color: Theme.text-secondary; font-size: 11.5px; font-weight: 600; vertical-alignment: center; }
+                            HorizontalLayout {
+                                spacing: 4px;
+                                SegButton { label: "Off"; active: root.tag-op == 0; clicked => { root.tag-op = 0; root.rules-changed(); } }
+                                SegButton { label: "Any"; active: root.tag-op == 1; clicked => { root.tag-op = 1; root.rules-changed(); } }
+                                SegButton { label: "All"; active: root.tag-op == 2; clicked => { root.tag-op = 2; root.rules-changed(); } }
+                                SegButton { label: "None"; active: root.tag-op == 3; clicked => { root.tag-op = 3; root.rules-changed(); } }
+                            }
+                        }
+                        if root.tag-op != 0: FieldBox {
+                            placeholder: "Comma-separated tags, e.g. #work, #istanbul";
+                            value <=> root.tags-text;
+                            edited(_) => { root.rules-changed(); }
+                            accepted => { root.confirmed(); }
+                        }
+                    }
+
+                    // Checklist
+                    HorizontalLayout {
+                        alignment: space-between;
+                        Text { text: "Checklist"; color: Theme.text-secondary; font-size: 11.5px; font-weight: 600; vertical-alignment: center; }
+                        HorizontalLayout {
+                            spacing: 4px;
+                            SegButton { label: "Off"; active: root.checklist-mode == 0; clicked => { root.checklist-mode = 0; root.rules-changed(); } }
+                            SegButton { label: "Has"; active: root.checklist-mode == 1; clicked => { root.checklist-mode = 1; root.rules-changed(); } }
+                            SegButton { label: "None"; active: root.checklist-mode == 2; clicked => { root.checklist-mode = 2; root.rules-changed(); } }
+                        }
+                    }
+
+                    // Attachments
+                    HorizontalLayout {
+                        alignment: space-between;
+                        Text { text: "Attachments"; color: Theme.text-secondary; font-size: 11.5px; font-weight: 600; vertical-alignment: center; }
+                        HorizontalLayout {
+                            spacing: 4px;
+                            SegButton { label: "Off"; active: root.attachment-mode == 0; clicked => { root.attachment-mode = 0; root.rules-changed(); } }
+                            SegButton { label: "Has"; active: root.attachment-mode == 1; clicked => { root.attachment-mode = 1; root.rules-changed(); } }
+                            SegButton { label: "None"; active: root.attachment-mode == 2; clicked => { root.attachment-mode = 2; root.rules-changed(); } }
+                        }
+                    }
+
+                    // Pinned
+                    HorizontalLayout {
+                        alignment: space-between;
+                        Text { text: "Pinned"; color: Theme.text-secondary; font-size: 11.5px; font-weight: 600; vertical-alignment: center; }
+                        HorizontalLayout {
+                            spacing: 4px;
+                            SegButton { label: "Off"; active: root.pinned-mode == 0; clicked => { root.pinned-mode = 0; root.rules-changed(); } }
+                            SegButton { label: "Pinned"; active: root.pinned-mode == 1; clicked => { root.pinned-mode = 1; root.rules-changed(); } }
+                            SegButton { label: "Unpinned"; active: root.pinned-mode == 2; clicked => { root.pinned-mode = 2; root.rules-changed(); } }
+                        }
+                    }
+
+                    // Date recency
+                    VerticalLayout {
+                        spacing: 5px;
+                        HorizontalLayout {
+                            alignment: space-between;
+                            Text { text: "Date window"; color: Theme.text-secondary; font-size: 11.5px; font-weight: 600; vertical-alignment: center; }
+                            HorizontalLayout {
+                                spacing: 4px;
+                                SegButton { label: "Off"; active: root.date-mode == 0; clicked => { root.date-mode = 0; root.rules-changed(); } }
+                                SegButton { label: "Edited"; active: root.date-mode == 1; clicked => { root.date-mode = 1; root.rules-changed(); } }
+                                SegButton { label: "Created"; active: root.date-mode == 2; clicked => { root.date-mode = 2; root.rules-changed(); } }
+                            }
+                        }
+                        if root.date-mode != 0: HorizontalLayout {
+                            spacing: 5px;
+                            alignment: start;
+                            SegButton { label: "1d"; active: root.date-days-text == "1"; clicked => { root.date-days-text = "1"; root.rules-changed(); } }
+                            SegButton { label: "7d"; active: root.date-days-text == "7"; clicked => { root.date-days-text = "7"; root.rules-changed(); } }
+                            SegButton { label: "30d"; active: root.date-days-text == "30"; clicked => { root.date-days-text = "30"; root.rules-changed(); } }
+                            SegButton { label: "90d"; active: root.date-days-text == "90"; clicked => { root.date-days-text = "90"; root.rules-changed(); } }
+                            Rectangle { width: 64px; height: 26px;
+                                FieldBox {
+                                    box-height: 26px;
+                                    placeholder: "days";
+                                    value <=> root.date-days-text;
+                                    edited(_) => { root.rules-changed(); }
+                                    accepted => { root.confirmed(); }
+                                }
+                            }
+                            Text { text: "days"; color: Theme.text-tertiary; font-size: 11.5px; vertical-alignment: center; }
+                        }
+                    }
+
+                    // Folder scope
+                    VerticalLayout {
+                        spacing: 5px;
+                        Text { text: "Folder scope"; color: Theme.text-secondary; font-size: 11.5px; font-weight: 600; }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                height: 30px;
+                                border-radius: 8px;
+                                background: fscope-ta.has-hover ? Theme.bg-hover : Theme.bg-input;
+                                border-width: 1px;
+                                border-color: Theme.border;
+                                fscope-ta := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => {
+                                        if root.folder-options.length > 0 {
+                                            root.folder-option-index = Math.mod(root.folder-option-index + 1, root.folder-options.length);
+                                            root.rules-changed();
+                                        }
+                                    }
+                                }
+                                HorizontalLayout {
+                                    padding-left: 10px;
+                                    padding-right: 10px;
+                                    alignment: space-between;
+                                    Text {
+                                        text: root.folder-options.length > 0 && root.folder-option-index < root.folder-options.length
+                                            ? root.folder-options[root.folder-option-index].name
+                                            : "Any Folder";
+                                        color: Theme.text-primary;
+                                        font-size: 12px;
+                                        overflow: elide;
+                                        vertical-alignment: center;
+                                    }
+                                    VerticalLayout {
+                                        alignment: center;
+                                        IconSlot { slot-width: 12px; slot-height: 12px; ChevronRightIcon { size: 11px; icon-color: Theme.text-tertiary; } }
+                                    }
+                                }
+                            }
+
+                            if root.folder-option-index > 0: Rectangle {
+                                height: 30px;
+                                border-radius: 8px;
+                                background: sub-ta.has-hover ? Theme.bg-hover : transparent;
+                                sub-ta := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => {
+                                        root.include-subfolders = !root.include-subfolders;
+                                        root.rules-changed();
+                                    }
+                                }
+                                HorizontalLayout {
+                                    padding-left: 6px;
+                                    padding-right: 8px;
+                                    spacing: 5px;
+                                    alignment: center;
+                                    VerticalLayout {
+                                        alignment: center;
+                                        Rectangle {
+                                            width: 15px;
+                                            height: 15px;
+                                            border-radius: 4px;
+                                            background: root.include-subfolders ? Theme.accent : Theme.bg-input;
+                                            border-width: 1px;
+                                            border-color: root.include-subfolders ? Theme.accent : Theme.border;
+                                            if root.include-subfolders: CheckIcon {
+                                                size: 11px;
+                                                icon-color: Theme.accent-text;
+                                                x: 2px;
+                                                y: 2px;
+                                            }
+                                        }
+                                    }
+                                    Text { text: "Subfolders"; color: Theme.text-secondary; font-size: 11.5px; vertical-alignment: center; }
+                                }
+                            }
+                        }
+                    }
+
+                    // Search substring
+                    VerticalLayout {
+                        spacing: 5px;
+                        Text { text: "Contains text"; color: Theme.text-secondary; font-size: 11.5px; font-weight: 600; }
+                        FieldBox {
+                            placeholder: "Turkish/Unicode-safe substring match…";
+                            value <=> root.search-text;
+                            edited(_) => { root.rules-changed(); }
+                            accepted => { root.confirmed(); }
+                        }
+                    }
+                }
+            }
+
+            if root.error-message != "": Text {
+                text: root.error-message;
+                color: Theme.danger;
+                font-size: 12px;
+            }
+
+            HorizontalLayout {
+                alignment: end;
+                spacing: 8px;
+
+                Rectangle {
+                    height: 32px;
+                    border-radius: 16px;
+                    background: can-ta.has-hover ? Theme.bg-selected-nav : Theme.bg-hover;
+                    can-ta := TouchArea { mouse-cursor: pointer; clicked => { root.cancelled(); } }
+                    HorizontalLayout {
+                        padding-left: 16px;
+                        padding-right: 16px;
+                        alignment: center;
+                        Text { text: "Cancel"; color: Theme.text-primary; font-size: 13px; font-weight: 600; vertical-alignment: center; }
+                    }
+                }
+
+                Rectangle {
+                    height: 32px;
+                    border-radius: 16px;
+                    background: ok-ta.has-hover ? Theme.accent-hover : Theme.accent;
+                    ok-ta := TouchArea { mouse-cursor: pointer; clicked => { root.confirmed(); } }
+                    HorizontalLayout {
+                        padding-left: 16px;
+                        padding-right: 16px;
+                        alignment: center;
+                        Text { text: root.confirm-label; color: Theme.accent-text; font-size: 13px; font-weight: 600; vertical-alignment: center; }
+                    }
+                }
+            }
+        }
+    }
+}

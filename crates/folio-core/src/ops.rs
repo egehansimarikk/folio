@@ -322,6 +322,7 @@ pub fn block_text_len(block: &Block) -> usize {
         | BlockKind::ListItem { spans, .. }
         | BlockKind::Blockquote { spans } => spans.iter().map(|s| s.text.len()).sum(),
         BlockKind::CodeBlock { code, .. } => code.len(),
+        BlockKind::Divider | BlockKind::Attachment { .. } => 0,
         _ => block.plain_text().len(),
     }
 }
@@ -341,6 +342,12 @@ pub fn clamp_pos_for_cell(doc: &Document, pos: DocPos, cell: Option<(usize, usiz
             let offset = clamp_to_char_boundary(&text, pos.offset);
             return DocPos::new(block_idx, offset);
         }
+        return DocPos::new(block_idx, 0);
+    }
+    if matches!(
+        doc.blocks[block_idx].kind,
+        BlockKind::Divider | BlockKind::Attachment { .. }
+    ) {
         return DocPos::new(block_idx, 0);
     }
     let text = doc.blocks[block_idx].plain_text();
@@ -400,8 +407,9 @@ pub fn move_left(doc: &Document, pos: DocPos, word: bool) -> DocPos {
 
 pub fn move_right(doc: &Document, pos: DocPos, word: bool) -> DocPos {
     let pos = clamp_pos(doc, pos);
-    let text = doc.blocks[pos.block].plain_text();
-    if pos.offset < text.len() {
+    let len = block_text_len(&doc.blocks[pos.block]);
+    if pos.offset < len {
+        let text = doc.blocks[pos.block].plain_text();
         let next_off = if word {
             next_word_boundary(&text, pos.offset)
         } else {
@@ -465,8 +473,8 @@ pub(crate) fn block_spans_owned(block: &Block) -> Vec<InlineSpan> {
                 vec![InlineSpan::plain(code.clone())]
             }
         }
-        BlockKind::Divider | BlockKind::Table { .. } => Vec::new(),
-        _ => {
+        BlockKind::Divider | BlockKind::Table { .. } | BlockKind::Attachment { .. } => Vec::new(),
+        BlockKind::LinkCard { .. } => {
             let text = block.plain_text();
             if text.is_empty() {
                 Vec::new()
@@ -830,7 +838,10 @@ pub fn delete_selection(doc: &mut Document, sel: Selection) -> Option<BlockPatch
     let last_len: usize = last_spans.iter().map(|s| s.text.len()).sum();
     let right_spans = slice_spans(&last_spans, end.offset, last_len);
 
-    let mut merged = if matches!(old_blocks[0].kind, BlockKind::Divider | BlockKind::Table { .. }) {
+    let mut merged = if matches!(
+        old_blocks[0].kind,
+        BlockKind::Divider | BlockKind::Table { .. } | BlockKind::Attachment { .. }
+    ) {
         make_paragraph(TextStyle::Body, Vec::new())
     } else {
         old_blocks[0].clone()
@@ -864,8 +875,13 @@ pub fn insert_text_styled(
 
     let (start, end) = before_sel.ordered();
 
-    // Typing when caret is collapsed on a Divider inserts a Body paragraph immediately after it.
-    if before_sel.is_collapsed() && matches!(doc.blocks[start.block].kind, BlockKind::Divider) {
+    // Typing when caret is collapsed on a Divider or Attachment inserts a Body paragraph after it.
+    if before_sel.is_collapsed()
+        && matches!(
+            doc.blocks[start.block].kind,
+            BlockKind::Divider | BlockKind::Attachment { .. }
+        )
+    {
         let normalized = raw_text.replace("\r\n", "\n").replace('\r', "\n");
         let lines: Vec<&str> = normalized.split('\n').collect();
         let style = override_style.cloned().unwrap_or_default();
@@ -1123,7 +1139,7 @@ pub fn insert_newline(doc: &mut Document, sel: Selection, exit_code: bool) -> Op
                     return Some(patch);
                 }
             }
-            BlockKind::Divider => {
+            BlockKind::Divider | BlockKind::Attachment { .. } => {
                 let old_blocks = vec![doc.blocks[pos.block].clone()];
                 let new_para = make_paragraph(TextStyle::Body, Vec::new());
                 let patch = BlockPatch::new(
@@ -1156,7 +1172,11 @@ pub fn insert_rich_fragment(
 
     let before_sel = clamp_selection(doc, sel);
     let (start, end) = before_sel.ordered();
-    if before_sel.is_collapsed() && matches!(doc.blocks[start.block].kind, BlockKind::Table { .. })
+    if before_sel.is_collapsed()
+        && matches!(
+            doc.blocks[start.block].kind,
+            BlockKind::Table { .. } | BlockKind::Attachment { .. }
+        )
     {
         return None;
     }
@@ -1221,7 +1241,7 @@ pub fn insert_rich_fragment(
 }
 
 /// Deletes backward by one grapheme cluster or one word, outdents/exits structured blocks at
-/// offset 0, removes dividers safely, or merges with the previous text block.
+/// offset 0, removes dividers/attachments safely, or merges with the previous text block.
 pub fn backspace(doc: &mut Document, sel: Selection, word: bool) -> Option<BlockPatch> {
     ensure_non_empty(doc);
     let before_sel = clamp_selection(doc, sel);
@@ -1231,8 +1251,11 @@ pub fn backspace(doc: &mut Document, sel: Selection, word: bool) -> Option<Block
 
     let pos = before_sel.head;
 
-    // Deleting a Divider directly removes it.
-    if matches!(doc.blocks[pos.block].kind, BlockKind::Divider) {
+    // Deleting a Divider or Attachment directly removes it.
+    if matches!(
+        doc.blocks[pos.block].kind,
+        BlockKind::Divider | BlockKind::Attachment { .. }
+    ) {
         return remove_block_at(doc, pos.block, before_sel);
     }
 
@@ -1343,8 +1366,11 @@ pub fn backspace(doc: &mut Document, sel: Selection, word: bool) -> Option<Block
             patch.apply_forward(doc);
             return Some(patch);
         }
-        // Never flatten a Table by backspacing from the paragraph below it.
-        if matches!(doc.blocks[prev_block].kind, BlockKind::Table { .. }) {
+        // Never flatten a Table or destroy an Attachment by backspacing from the paragraph below.
+        if matches!(
+            doc.blocks[prev_block].kind,
+            BlockKind::Table { .. } | BlockKind::Attachment { .. }
+        ) {
             return None;
         }
         let prev_len = block_text_len(&doc.blocks[prev_block]);
@@ -1357,8 +1383,8 @@ pub fn backspace(doc: &mut Document, sel: Selection, word: bool) -> Option<Block
     None
 }
 
-/// Deletes forward by one grapheme cluster or one word, removes dividers cleanly, or merges with
-/// the next text block.
+/// Deletes forward by one grapheme cluster or one word, removes dividers/attachments cleanly, or
+/// merges with the next text block.
 pub fn delete_forward(doc: &mut Document, sel: Selection, word: bool) -> Option<BlockPatch> {
     ensure_non_empty(doc);
     let before_sel = clamp_selection(doc, sel);
@@ -1368,7 +1394,10 @@ pub fn delete_forward(doc: &mut Document, sel: Selection, word: bool) -> Option<
 
     let pos = before_sel.head;
 
-    if matches!(doc.blocks[pos.block].kind, BlockKind::Divider) {
+    if matches!(
+        doc.blocks[pos.block].kind,
+        BlockKind::Divider | BlockKind::Attachment { .. }
+    ) {
         return remove_block_at(doc, pos.block, before_sel);
     }
 
@@ -1393,7 +1422,10 @@ pub fn delete_forward(doc: &mut Document, sel: Selection, word: bool) -> Option<
             patch.apply_forward(doc);
             return Some(patch);
         }
-        if matches!(doc.blocks[next_block].kind, BlockKind::Table { .. }) {
+        if matches!(
+            doc.blocks[next_block].kind,
+            BlockKind::Table { .. } | BlockKind::Attachment { .. }
+        ) {
             return None;
         }
         let range_sel = Selection::new(pos, DocPos::new(next_block, 0));
@@ -2204,7 +2236,7 @@ pub fn toggle_code_block(
     if old_blocks.len() == 1
         && matches!(
             old_blocks[0].kind,
-            BlockKind::Divider | BlockKind::Table { .. }
+            BlockKind::Divider | BlockKind::Table { .. } | BlockKind::Attachment { .. }
         )
     {
         let code_block = Block {
@@ -2318,7 +2350,7 @@ pub fn insert_divider(doc: &mut Document, sel: Selection) -> Option<BlockPatch> 
         let need_trailing = block_idx + 1 >= doc.blocks.len()
             || matches!(
                 doc.blocks[block_idx + 1].kind,
-                BlockKind::Divider | BlockKind::Table { .. }
+                BlockKind::Divider | BlockKind::Table { .. } | BlockKind::Attachment { .. }
             );
         let mut inserted = vec![divider];
         if need_trailing {
@@ -2330,7 +2362,7 @@ pub fn insert_divider(doc: &mut Document, sel: Selection) -> Option<BlockPatch> 
         let need_trailing = insert_at >= doc.blocks.len()
             || matches!(
                 doc.blocks[insert_at].kind,
-                BlockKind::Divider | BlockKind::Table { .. }
+                BlockKind::Divider | BlockKind::Table { .. } | BlockKind::Attachment { .. }
             );
         let mut inserted = vec![divider];
         if need_trailing {

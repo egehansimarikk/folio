@@ -1,4 +1,15 @@
-import { Theme, FolderRow, NoteRow, MoveTargetRow, FormattingState } from "theme.slint";
+import {
+    Theme,
+    FolderRow,
+    NoteRow,
+    MoveTargetRow,
+    FormattingState,
+    TagRow,
+    TagChipLine,
+    SmartFolderRow,
+    FolderOptionRow,
+    QuickSwitcherRow,
+} from "theme.slint";
 import { Sidebar } from "sidebar.slint";
 import { NoteListPane } from "note_list.slint";
 import { EditorPane } from "editor.slint";
@@ -15,8 +26,26 @@ import {
     TablePopover,
     LinkPopover,
 } from "popovers.slint";
+import {
+    AttachmentMenuOverlay,
+    CaptionDialog,
+    LightboxOverlay,
+} from "attachments_overlay.slint";
+import { SmartFolderDialog } from "smart_folder_dialog.slint";
+import { QuickSwitcherOverlay } from "quick_switcher.slint";
 
-export { Theme, FolderRow, NoteRow, MoveTargetRow, FormattingState }
+export {
+    Theme,
+    FolderRow,
+    NoteRow,
+    MoveTargetRow,
+    FormattingState,
+    TagRow,
+    TagChipLine,
+    SmartFolderRow,
+    FolderOptionRow,
+    QuickSwitcherRow,
+}
 
 export component MainWindow inherits Window {
     title: "Folio";
@@ -44,6 +73,9 @@ export component MainWindow inherits Window {
     in property <string> sort-order-label: "Date Edited";
     in-out property <string> search-query: "";
     in property <[FolderRow]> folders: [];
+    in property <[SmartFolderRow]> smart-folders: [];
+    in property <[TagChipLine]> tag-chip-lines: [];
+    in property <string> active-tag-label: "";
     in property <[NoteRow]> notes: [];
 
     // Active editor & rich-canvas state
@@ -53,6 +85,7 @@ export component MainWindow inherits Window {
     in property <bool> selected-note-deleted: false;
     in property <bool> canvas-focused: false;
     in property <bool> over-table-divider: false;
+    in property <bool> over-interactive: false;
     in property <string> editor-meta-timestamp: "";
     in property <string> editor-folder-name: "";
     in property <string> editor-save-status: "";
@@ -128,6 +161,49 @@ export component MainWindow inherits Window {
     in-out property <bool> move-dialog-open: false;
     in property <[MoveTargetRow]> move-targets: [];
 
+    // Phase 3 Attachment state (menu, caption editor, lightbox, DnD)
+    in-out property <bool> file-drop-hovering: false;
+    in-out property <bool> attachment-menu-open: false;
+    in property <length> attachment-menu-anchor-x: 400px;
+    in property <length> attachment-menu-anchor-y: 120px;
+    in property <string> attachment-menu-filename: "";
+    in property <bool> attachment-menu-read-only: false;
+
+    in-out property <bool> caption-dialog-open: false;
+    in property <string> caption-dialog-filename: "";
+    in-out property <string> caption-dialog-value: "";
+
+    in-out property <bool> lightbox-open: false;
+    in property <image> lightbox-image;
+    in property <string> lightbox-filename: "";
+    in property <string> lightbox-meta-label: "";
+    in property <bool> lightbox-loading: false;
+
+    // Phase 3 Smart Folder dialog state
+    in-out property <bool> smart-folder-dialog-open: false;
+    in property <string> smart-folder-dialog-title: "New Smart Folder";
+    in property <string> smart-folder-dialog-confirm-label: "Create";
+    in-out property <string> smart-folder-dialog-name: "";
+    in property <string> smart-folder-dialog-error: "";
+    in property <int> smart-folder-preview-count: 0;
+    in-out property <int> smart-folder-match-mode: 0;
+    in-out property <int> smart-folder-tag-op: 0;
+    in-out property <string> smart-folder-tags-text: "";
+    in-out property <int> smart-folder-checklist-mode: 0;
+    in-out property <int> smart-folder-attachment-mode: 0;
+    in-out property <int> smart-folder-pinned-mode: 0;
+    in-out property <int> smart-folder-date-mode: 0;
+    in-out property <string> smart-folder-date-days-text: "7";
+    in property <[FolderOptionRow]> smart-folder-folder-options: [];
+    in-out property <int> smart-folder-folder-option-index: 0;
+    in-out property <bool> smart-folder-include-subfolders: true;
+    in-out property <string> smart-folder-search-text: "";
+
+    // Phase 3 Quick Switcher (Ctrl+P) state
+    in-out property <bool> quick-switcher-open: false;
+    in-out property <string> quick-switcher-query: "";
+    in property <[QuickSwitcherRow]> quick-switcher-items: [];
+
     // Unified CSD Window Control callbacks
     callback window-close();
     callback window-minimize();
@@ -140,7 +216,10 @@ export component MainWindow inherits Window {
     callback select-all-notes();
     callback select-pinned-notes();
     callback select-recently-deleted();
+    callback select-smart-folder(string);
     callback select-folder(string);
+    callback select-tag(string);
+    callback clear-tag-filter();
     callback select-sort-order(int);
     callback search-changed(string);
 
@@ -168,6 +247,7 @@ export component MainWindow inherits Window {
     callback toggle-code-block();
     callback toggle-blockquote();
     callback insert-divider();
+    callback pick-attachments();
 
     callback table-button-clicked();
     callback table-add-row-above();
@@ -190,12 +270,41 @@ export component MainWindow inherits Window {
     callback canvas-resized(length, length);
     callback canvas-focus-changed(bool);
     callback canvas-pointer-down(length, length, bool, bool);
+    callback canvas-secondary-click(length, length);
     callback canvas-pointer-hover(length, length);
     callback canvas-pointer-move(length, length);
     callback canvas-pointer-up();
     callback canvas-scroll(length);
     callback canvas-set-scroll(length);
     callback canvas-key-pressed(string, bool, bool, bool, bool) -> bool;
+
+    // Attachment overlay callbacks
+    callback attachment-menu-edit-caption();
+    callback attachment-menu-open-external();
+    callback attachment-menu-save-copy();
+    callback attachment-menu-delete();
+    callback close-attachment-menu();
+    callback submit-caption-dialog(string);
+    callback cancel-caption-dialog();
+    callback lightbox-open-external();
+    callback lightbox-save-copy();
+    callback close-lightbox();
+
+    // Smart Folder dialog callbacks
+    callback open-new-smart-folder-dialog();
+    callback open-edit-smart-folder-dialog(string);
+    callback open-delete-smart-folder-dialog(string, string);
+    callback smart-folder-rules-changed();
+    callback submit-smart-folder-dialog();
+    callback cancel-smart-folder-dialog();
+
+    // Quick Switcher callbacks
+    callback open-quick-switcher();
+    callback quick-switcher-query-changed(string);
+    callback quick-switcher-move-selection(int);
+    callback quick-switcher-select-index(int);
+    callback quick-switcher-activate-selected();
+    callback close-quick-switcher();
 
     // Folder & modal callbacks
     callback open-new-folder-dialog(string);
@@ -232,12 +341,29 @@ export component MainWindow inherits Window {
         link-popover.focus-url();
     }
 
+    public function focus-caption-dialog-input() {
+        caption-dialog.focus-input();
+    }
+
+    public function focus-smart-folder-dialog-input() {
+        smart-folder-dialog.focus-input();
+    }
+
+    public function focus-quick-switcher-input() {
+        quick-switcher.focus-input();
+    }
+
+    public function focus-lightbox() {
+        lightbox-overlay.focus-lightbox();
+    }
+
     function close-all-popovers() {
         root.format-popover-open = false;
         root.list-popover-open = false;
         root.blocks-popover-open = false;
         root.table-popover-open = false;
         root.sort-menu-open = false;
+        root.attachment-menu-open = false;
     }
 
     // Concentric Rounded CSD Window Shell (24px unmaximized, 0px maximized)
@@ -259,6 +385,26 @@ export component MainWindow inherits Window {
                 root.ctrl-held = event.modifiers.control;
 
                 if event.text == Key.Escape {
+                    if root.quick-switcher-open {
+                        root.close-quick-switcher();
+                        return accept;
+                    }
+                    if root.lightbox-open {
+                        root.close-lightbox();
+                        return accept;
+                    }
+                    if root.caption-dialog-open {
+                        root.cancel-caption-dialog();
+                        return accept;
+                    }
+                    if root.attachment-menu-open {
+                        root.close-attachment-menu();
+                        return accept;
+                    }
+                    if root.smart-folder-dialog-open {
+                        root.cancel-smart-folder-dialog();
+                        return accept;
+                    }
                     if root.link-popover-open {
                         root.link-popover-open = false;
                         editor-pane.focus-canvas();
@@ -289,7 +435,20 @@ export component MainWindow inherits Window {
                 }
 
                 // Turkish AltGr sends Ctrl+Alt on Linux — never bind Ctrl+Alt shortcuts.
-                if event.modifiers.control && !event.modifiers.alt {
+                if event.modifiers.control && !event.modifiers.alt
+                    && !root.quick-switcher-open
+                    && !root.lightbox-open
+                    && !root.smart-folder-dialog-open
+                    && !root.caption-dialog-open
+                    && !root.folder-dialog-open
+                    && !root.link-popover-open
+                    && !root.confirm-dialog-open
+                    && !root.move-dialog-open
+                {
+                    if !event.modifiers.shift && (event.text == "p" || event.text == "P") {
+                        root.open-quick-switcher();
+                        return accept;
+                    }
                     if !event.modifiers.shift && (event.text == "n" || event.text == "N") {
                         root.create-note();
                         return accept;
@@ -339,6 +498,9 @@ export component MainWindow inherits Window {
                     pinned-count: root.pinned-count;
                     deleted-count: root.deleted-count;
                     folders: root.folders;
+                    smart-folders: root.smart-folders;
+                    tag-chip-lines: root.tag-chip-lines;
+                    active-tag-label: root.active-tag-label;
 
                     window-close => { root.window-close(); }
                     window-minimize => { root.window-minimize(); }
@@ -348,7 +510,13 @@ export component MainWindow inherits Window {
                     select-all => { root.select-all-notes(); }
                     select-pinned => { root.select-pinned-notes(); }
                     select-deleted => { root.select-recently-deleted(); }
+                    select-smart-folder(id) => { root.select-smart-folder(id); }
+                    request-new-smart-folder => { root.open-new-smart-folder-dialog(); }
+                    request-edit-smart-folder(id) => { root.open-edit-smart-folder-dialog(id); }
+                    request-delete-smart-folder(id, name) => { root.open-delete-smart-folder-dialog(id, name); }
                     select-folder(id) => { root.select-folder(id); }
+                    select-tag(t) => { root.select-tag(t); }
+                    clear-tag-filter => { root.clear-tag-filter(); }
                     request-new-folder(parent-id) => { root.open-new-folder-dialog(parent-id); }
                     request-rename-folder(id, name) => { root.open-rename-folder-dialog(id, name); }
                     request-delete-folder(id, name) => { root.open-delete-folder-dialog(id, name); }
@@ -388,6 +556,8 @@ export component MainWindow inherits Window {
                     shift-held: root.shift-held;
                     ctrl-held: root.ctrl-held;
                     over-table-divider: root.over-table-divider;
+                    over-interactive: root.over-interactive;
+                    file-drop-hovering: root.file-drop-hovering;
                     fmt: root.formatting;
 
                     window-toggle-maximize => { root.window-toggle-maximize(); }
@@ -438,6 +608,10 @@ export component MainWindow inherits Window {
                         root.close-all-popovers();
                         root.blocks-popover-open = next;
                     }
+                    pick-attachments => {
+                        root.close-all-popovers();
+                        root.pick-attachments();
+                    }
                     toggle-find-bar => {
                         root.close-all-popovers();
                         if root.find-bar-open {
@@ -471,6 +645,7 @@ export component MainWindow inherits Window {
                     canvas-resized(w, h) => { root.canvas-resized(w, h); }
                     canvas-focus-changed(f) => { root.canvas-focus-changed(f); }
                     canvas-pointer-down(x, y, s, c) => { root.canvas-pointer-down(x, y, s, c); }
+                    canvas-secondary-click(x, y) => { root.canvas-secondary-click(x, y); }
                     canvas-pointer-hover(x, y) => { root.canvas-pointer-hover(x, y); }
                     canvas-pointer-move(x, y) => { root.canvas-pointer-move(x, y); }
                     canvas-pointer-up => { root.canvas-pointer-up(); }
@@ -482,7 +657,6 @@ export component MainWindow inherits Window {
                     toggle-word-count => { root.toggle-word-count(); }
                 }
             }
-        }
 
         // Transient error notification toast
         Rectangle {
@@ -679,6 +853,89 @@ export component MainWindow inherits Window {
 
             confirmed => { root.confirm-action(); }
             cancelled => { root.cancel-confirm(); }
+        }
+
+        AttachmentMenuOverlay {
+            open: root.attachment-menu-open;
+            width: parent.width;
+            height: parent.height;
+            anchor-x: root.attachment-menu-anchor-x;
+            anchor-y: root.attachment-menu-anchor-y;
+            filename: root.attachment-menu-filename;
+            read-only: root.attachment-menu-read-only;
+
+            edit-caption => { root.attachment-menu-edit-caption(); }
+            open-external => { root.attachment-menu-open-external(); }
+            save-copy => { root.attachment-menu-save-copy(); }
+            delete-attachment => { root.attachment-menu-delete(); }
+            dismissed => { root.close-attachment-menu(); }
+        }
+
+        caption-dialog := CaptionDialog {
+            open: root.caption-dialog-open;
+            width: parent.width;
+            height: parent.height;
+            filename: root.caption-dialog-filename;
+            value <=> root.caption-dialog-value;
+
+            confirmed(cap) => { root.submit-caption-dialog(cap); }
+            cancelled => { root.cancel-caption-dialog(); }
+        }
+
+        lightbox-overlay := LightboxOverlay {
+            open: root.lightbox-open;
+            width: parent.width;
+            height: parent.height;
+            img: root.lightbox-image;
+            filename: root.lightbox-filename;
+            meta-label: root.lightbox-meta-label;
+            loading: root.lightbox-loading;
+
+            open-external => { root.lightbox-open-external(); }
+            save-copy => { root.lightbox-save-copy(); }
+            closed => { root.close-lightbox(); }
+        }
+
+        smart-folder-dialog := SmartFolderDialog {
+            open: root.smart-folder-dialog-open;
+            width: parent.width;
+            height: parent.height;
+            dialog-title: root.smart-folder-dialog-title;
+            confirm-label: root.smart-folder-dialog-confirm-label;
+            folder-name <=> root.smart-folder-dialog-name;
+            error-message: root.smart-folder-dialog-error;
+            preview-count: root.smart-folder-preview-count;
+            match-mode <=> root.smart-folder-match-mode;
+            tag-op <=> root.smart-folder-tag-op;
+            tags-text <=> root.smart-folder-tags-text;
+            checklist-mode <=> root.smart-folder-checklist-mode;
+            attachment-mode <=> root.smart-folder-attachment-mode;
+            pinned-mode <=> root.smart-folder-pinned-mode;
+            date-mode <=> root.smart-folder-date-mode;
+            date-days-text <=> root.smart-folder-date-days-text;
+            folder-options: root.smart-folder-folder-options;
+            folder-option-index <=> root.smart-folder-folder-option-index;
+            include-subfolders <=> root.smart-folder-include-subfolders;
+            search-text <=> root.smart-folder-search-text;
+
+            rules-changed => { root.smart-folder-rules-changed(); }
+            confirmed => { root.submit-smart-folder-dialog(); }
+            cancelled => { root.cancel-smart-folder-dialog(); }
+        }
+
+        quick-switcher := QuickSwitcherOverlay {
+            open: root.quick-switcher-open;
+            width: parent.width;
+            height: parent.height;
+            query <=> root.quick-switcher-query;
+            items: root.quick-switcher-items;
+
+            query-changed(q) => { root.quick-switcher-query-changed(q); }
+            move-selection(d) => { root.quick-switcher-move-selection(d); }
+            select-index(idx) => { root.quick-switcher-select-index(idx); }
+            activate-selected => { root.quick-switcher-activate-selected(); }
+            dismissed => { root.close-quick-switcher(); }
+        }
         }
 
         // Delicate 1px outer window glass contour rim (when unmaximized)

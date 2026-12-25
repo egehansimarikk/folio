@@ -7,9 +7,10 @@ use std::time::{Duration, Instant};
 
 use chrono::{Local, Utc};
 use folio_core::{
-    ActiveFormatting, AppConfig, CollectionFilter, Document, FolderId, FolderTreeItem,
-    HighlightColor, ListType, MarkFlags, Note, NoteId, NoteSummary, SidebarCounts, SortOrder,
-    TextStyle, classify_note_group, format_note_timestamp, ops::normalize_link_url,
+    ActiveFormatting, AppConfig, AttachmentId, CollectionFilter, Document, FolderId,
+    FolderTreeItem, HighlightColor, ListType, MarkFlags, Note, NoteId, NoteSummary, SidebarCounts,
+    SmartFolderId, SmartFolderSummary, SortOrder, TagInfo, TextStyle, classify_note_group,
+    format_note_timestamp, ops::normalize_link_url,
 };
 use folio_editor::{EditorKey, EditorOutcome, KeyModifiers, RichEditor};
 use slint::{
@@ -17,9 +18,14 @@ use slint::{
     VecModel, Weak, platform::Key,
 };
 
+use crate::attachments_ui::{document_has_attachment_block, toast_saved_copy};
 use crate::clipboard::ClipboardBridge;
+use crate::quick_switcher::QuickSwitcherState;
 use crate::worker::{SelectionUpdate, StorageWorker, ViewSnapshot, WorkerCommand, WorkerEvent};
-use crate::{FolderRow, FormattingState, MainWindow, MoveTargetRow, NoteRow, Theme};
+use crate::{
+    FolderRow, FormattingState, MainWindow, MoveTargetRow, NoteRow, SmartFolderRow, TagChipLine,
+    TagRow, Theme,
+};
 
 const AUTOSAVE_DEBOUNCE_MS: u64 = 350;
 const SEARCH_DEBOUNCE_MS: u64 = 40;
@@ -40,29 +46,38 @@ enum FolderDialogMode {
 }
 
 #[derive(Debug, Clone)]
-enum ConfirmAction {
+pub(crate) enum ConfirmAction {
     DeleteFolder { id: FolderId },
+    DeleteSmartFolder { id: SmartFolderId },
     PermanentlyDeleteNote { id: NoteId },
     EmptyRecentlyDeleted,
 }
 
 pub struct AppController {
-    ui_weak: Weak<MainWindow>,
-    worker: StorageWorker,
-    editor: RichEditor,
+    pub(crate) ui_weak: Weak<MainWindow>,
+    pub(crate) worker: StorageWorker,
+    pub(crate) editor: RichEditor,
     clipboard: ClipboardBridge,
-    config: AppConfig,
-    filter: CollectionFilter,
-    search_query: String,
-    search_gen: u64,
-    folders: Vec<FolderTreeItem>,
-    counts: SidebarCounts,
-    notes: Vec<NoteSummary>,
-    selected_note: Option<Note>,
+    pub(crate) config: AppConfig,
+    pub(crate) filter: CollectionFilter,
+    pub(crate) search_query: String,
+    pub(crate) search_gen: u64,
+    pub(crate) folders: Vec<FolderTreeItem>,
+    pub(crate) smart_folders: Vec<SmartFolderSummary>,
+    pub(crate) tags: Vec<TagInfo>,
+    pub(crate) counts: SidebarCounts,
+    pub(crate) notes: Vec<NoteSummary>,
+    pub(crate) selected_note: Option<Note>,
     edit_revision: u64,
     pending_save: Option<PendingSave>,
     folder_dialog_mode: Option<FolderDialogMode>,
-    confirm_action: Option<ConfirmAction>,
+    pub(crate) confirm_action: Option<ConfirmAction>,
+    pub(crate) editing_smart_folder_id: Option<SmartFolderId>,
+    pub(crate) smart_folder_preview_gen: u64,
+    pub(crate) quick_switcher: QuickSwitcherState,
+    pub(crate) active_menu_attachment: Option<AttachmentId>,
+    pub(crate) active_caption_attachment: Option<AttachmentId>,
+    pub(crate) lightbox_attachment: Option<AttachmentId>,
     autosave_timer: Timer,
     search_timer: Timer,
     toast_timer: Timer,
@@ -83,6 +98,8 @@ impl AppController {
             search_query: String::new(),
             search_gen: 0,
             folders: Vec::new(),
+            smart_folders: Vec::new(),
+            tags: Vec::new(),
             counts: SidebarCounts::default(),
             notes: Vec::new(),
             selected_note: None,
@@ -90,6 +107,12 @@ impl AppController {
             pending_save: None,
             folder_dialog_mode: None,
             confirm_action: None,
+            editing_smart_folder_id: None,
+            smart_folder_preview_gen: 0,
+            quick_switcher: QuickSwitcherState::default(),
+            active_menu_attachment: None,
+            active_caption_attachment: None,
+            lightbox_attachment: None,
             autosave_timer: Timer::default(),
             search_timer: Timer::default(),
             toast_timer: Timer::default(),
@@ -140,10 +163,37 @@ impl AppController {
         }
         {
             let ctrl = Rc::clone(controller);
+            ui.on_select_smart_folder(move |id_str| {
+                if let Ok(sfid) = SmartFolderId::from_str(id_str.as_str()) {
+                    ctrl.borrow_mut()
+                        .set_filter(CollectionFilter::SmartFolder(sfid));
+                }
+            });
+        }
+        {
+            let ctrl = Rc::clone(controller);
             ui.on_select_folder(move |id_str| {
                 if let Ok(fid) = FolderId::from_str(id_str.as_str()) {
                     ctrl.borrow_mut().set_filter(CollectionFilter::Folder(fid));
                 }
+            });
+        }
+        {
+            let ctrl = Rc::clone(controller);
+            ui.on_select_tag(move |tag_norm| {
+                let mut state = ctrl.borrow_mut();
+                let target = tag_norm.to_string();
+                if state.filter == CollectionFilter::Tag(target.clone()) {
+                    state.set_filter(CollectionFilter::AllNotes);
+                } else {
+                    state.set_filter(CollectionFilter::Tag(target));
+                }
+            });
+        }
+        {
+            let ctrl = Rc::clone(controller);
+            ui.on_clear_tag_filter(move || {
+                ctrl.borrow_mut().set_filter(CollectionFilter::AllNotes);
             });
         }
         {
@@ -308,6 +358,12 @@ impl AppController {
         }
         {
             let ctrl = Rc::clone(controller);
+            ui.on_pick_attachments(move || {
+                AppController::pick_attachments(&ctrl);
+            });
+        }
+        {
+            let ctrl = Rc::clone(controller);
             ui.on_table_button_clicked(move || {
                 AppController::on_table_button_clicked(&ctrl);
             });
@@ -435,6 +491,19 @@ impl AppController {
         }
         {
             let ctrl = Rc::clone(controller);
+            ui.on_canvas_secondary_click(move |x, y| {
+                let outcome = {
+                    let mut state = ctrl.borrow_mut();
+                    if state.selected_note.is_none() {
+                        return;
+                    }
+                    state.editor.secondary_click(x, y)
+                };
+                AppController::finish_editor_outcome(&ctrl, &outcome, false);
+            });
+        }
+        {
+            let ctrl = Rc::clone(controller);
             ui.on_canvas_pointer_hover(move |x, y| {
                 ctrl.borrow_mut().on_canvas_pointer_hover(x, y);
             });
@@ -476,6 +545,170 @@ impl AppController {
                         meta: meta_m,
                     },
                 )
+            });
+        }
+
+        // Attachment overlay callbacks
+        {
+            let ctrl = Rc::clone(controller);
+            ui.on_attachment_menu_edit_caption(move || {
+                ctrl.borrow_mut().open_caption_dialog();
+            });
+        }
+        {
+            let ctrl = Rc::clone(controller);
+            ui.on_attachment_menu_open_external(move || {
+                let mut state = ctrl.borrow_mut();
+                if let Some(id) = state.active_menu_attachment {
+                    state.close_attachment_menu();
+                    state.request_open_attachment_external(id);
+                }
+            });
+        }
+        {
+            let ctrl = Rc::clone(controller);
+            ui.on_attachment_menu_save_copy(move || {
+                let id_opt = {
+                    let mut state = ctrl.borrow_mut();
+                    let id = state.active_menu_attachment;
+                    state.close_attachment_menu();
+                    id
+                };
+                if let Some(id) = id_opt {
+                    AppController::request_save_attachment_copy(&ctrl, id);
+                }
+            });
+        }
+        {
+            let ctrl = Rc::clone(controller);
+            ui.on_attachment_menu_delete(move || {
+                AppController::remove_active_attachment(&ctrl);
+            });
+        }
+        {
+            let ctrl = Rc::clone(controller);
+            ui.on_close_attachment_menu(move || {
+                ctrl.borrow_mut().close_attachment_menu();
+            });
+        }
+        {
+            let ctrl = Rc::clone(controller);
+            ui.on_submit_caption_dialog(move |text| {
+                AppController::submit_caption_dialog(&ctrl, text.as_str());
+            });
+        }
+        {
+            let ctrl = Rc::clone(controller);
+            ui.on_cancel_caption_dialog(move || {
+                ctrl.borrow_mut().close_caption_dialog();
+            });
+        }
+        {
+            let ctrl = Rc::clone(controller);
+            ui.on_lightbox_open_external(move || {
+                let state = ctrl.borrow();
+                if let Some(id) = state.lightbox_attachment {
+                    state.request_open_attachment_external(id);
+                }
+            });
+        }
+        {
+            let ctrl = Rc::clone(controller);
+            ui.on_lightbox_save_copy(move || {
+                let id_opt = ctrl.borrow().lightbox_attachment;
+                if let Some(id) = id_opt {
+                    AppController::request_save_attachment_copy(&ctrl, id);
+                }
+            });
+        }
+        {
+            let ctrl = Rc::clone(controller);
+            ui.on_close_lightbox(move || {
+                ctrl.borrow_mut().close_lightbox();
+            });
+        }
+
+        // Smart Folder dialog callbacks
+        {
+            let ctrl = Rc::clone(controller);
+            ui.on_open_new_smart_folder_dialog(move || {
+                ctrl.borrow_mut().open_new_smart_folder_dialog();
+            });
+        }
+        {
+            let ctrl = Rc::clone(controller);
+            ui.on_open_edit_smart_folder_dialog(move |id_str| {
+                if let Ok(sfid) = SmartFolderId::from_str(id_str.as_str()) {
+                    ctrl.borrow_mut().open_edit_smart_folder_dialog(sfid);
+                }
+            });
+        }
+        {
+            let ctrl = Rc::clone(controller);
+            ui.on_open_delete_smart_folder_dialog(move |id_str, name| {
+                if let Ok(sfid) = SmartFolderId::from_str(id_str.as_str()) {
+                    ctrl.borrow_mut()
+                        .prompt_delete_smart_folder(sfid, name.as_str());
+                }
+            });
+        }
+        {
+            let ctrl = Rc::clone(controller);
+            ui.on_smart_folder_rules_changed(move || {
+                ctrl.borrow_mut().request_smart_folder_preview();
+            });
+        }
+        {
+            let ctrl = Rc::clone(controller);
+            ui.on_submit_smart_folder_dialog(move || {
+                ctrl.borrow_mut().submit_smart_folder_dialog();
+            });
+        }
+        {
+            let ctrl = Rc::clone(controller);
+            ui.on_cancel_smart_folder_dialog(move || {
+                ctrl.borrow_mut().close_smart_folder_dialog();
+            });
+        }
+
+        // Quick Switcher (Ctrl+P) callbacks
+        {
+            let ctrl = Rc::clone(controller);
+            ui.on_open_quick_switcher(move || {
+                ctrl.borrow_mut().open_quick_switcher();
+            });
+        }
+        {
+            let ctrl = Rc::clone(controller);
+            ui.on_quick_switcher_query_changed(move |q| {
+                ctrl.borrow_mut()
+                    .on_quick_switcher_query_changed(q.to_string());
+            });
+        }
+        {
+            let ctrl = Rc::clone(controller);
+            ui.on_quick_switcher_move_selection(move |delta| {
+                ctrl.borrow_mut().on_quick_switcher_move_selection(delta);
+            });
+        }
+        {
+            let ctrl = Rc::clone(controller);
+            ui.on_quick_switcher_select_index(move |idx| {
+                if idx >= 0 {
+                    ctrl.borrow_mut().activate_quick_switcher_index(idx as usize);
+                }
+            });
+        }
+        {
+            let ctrl = Rc::clone(controller);
+            ui.on_quick_switcher_activate_selected(move || {
+                ctrl.borrow_mut().activate_quick_switcher_selected();
+            });
+        }
+        {
+            let ctrl = Rc::clone(controller);
+            ui.on_close_quick_switcher(move || {
+                ctrl.borrow_mut().close_quick_switcher();
             });
         }
 
@@ -674,8 +907,79 @@ impl AppController {
                 state.apply_snapshot(snapshot);
                 state.set_selected_note_in_ui(selected_note, false);
             }
+            WorkerEvent::SmartFolderSaved {
+                id,
+                snapshot,
+                selected_note,
+            } => {
+                let mut state = controller.borrow_mut();
+                state.filter = CollectionFilter::SmartFolder(id);
+                state.apply_snapshot(snapshot);
+                state.set_selected_note_in_ui(selected_note, false);
+            }
+            WorkerEvent::SmartFolderDeleted {
+                deleted_id,
+                snapshot,
+                selected_note,
+            } => {
+                let mut state = controller.borrow_mut();
+                if state.filter == CollectionFilter::SmartFolder(deleted_id) {
+                    state.filter = CollectionFilter::AllNotes;
+                }
+                state.apply_snapshot(snapshot);
+                state.set_selected_note_in_ui(selected_note, false);
+            }
+            WorkerEvent::SmartFolderPreviewCount { count, preview_gen } => {
+                controller
+                    .borrow()
+                    .on_smart_folder_preview_count(count, preview_gen);
+            }
+            WorkerEvent::QuickSwitcherIndexLoaded {
+                notes,
+                folders,
+                smart_folders,
+                tags,
+            } => {
+                controller.borrow_mut().on_quick_switcher_index_loaded(
+                    notes,
+                    folders,
+                    smart_folders,
+                    tags,
+                );
+            }
+            WorkerEvent::NoteAttachmentsLoaded { note_id, items } => {
+                controller
+                    .borrow_mut()
+                    .on_attachments_loaded(note_id, items);
+            }
+            WorkerEvent::AttachmentsImported { note_id, items } => {
+                Self::on_attachments_imported(controller, note_id, items);
+            }
+            WorkerEvent::LightboxImageLoaded {
+                attachment_id,
+                filename,
+                byte_size,
+                width,
+                height,
+                rgba,
+            } => {
+                controller.borrow_mut().on_lightbox_loaded(
+                    attachment_id,
+                    filename,
+                    byte_size,
+                    width,
+                    height,
+                    &rgba,
+                );
+            }
+            WorkerEvent::AttachmentOpenReady { path } => {
+                Self::launch_external_path(controller, &path);
+            }
+            WorkerEvent::AttachmentSaved { filename } => {
+                toast_saved_copy(controller, &filename);
+            }
             WorkerEvent::Error { message } => {
-                Self::show_toast(controller, message);
+                Self::show_toast(controller, &message);
             }
         }
     }
@@ -684,7 +988,7 @@ impl AppController {
     // Phase 2B Formatting, Links, Tables & In-Note Find Bridge
     // -------------------------------------------------------------------------
 
-    fn run_editor_cmd<F>(
+    pub(crate) fn run_editor_cmd<F>(
         controller: &Rc<RefCell<Self>>,
         refocus_canvas: bool,
         f: F,
@@ -703,7 +1007,7 @@ impl AppController {
         outcome
     }
 
-    fn finish_editor_outcome(
+    pub(crate) fn finish_editor_outcome(
         controller: &Rc<RefCell<Self>>,
         outcome: &EditorOutcome,
         refocus_canvas: bool,
@@ -721,6 +1025,7 @@ impl AppController {
             }
             if let Some(ui) = state.ui_weak.upgrade() {
                 ui.set_over_table_divider(state.editor.over_table_divider());
+                ui.set_over_interactive(state.editor.over_interactive());
                 if refocus_canvas && !outcome.request_open_link {
                     ui.invoke_focus_editor_canvas();
                 }
@@ -738,6 +1043,24 @@ impl AppController {
         }
         if let Some(ref url) = outcome.open_url {
             Self::open_external_url(controller, url);
+        }
+        if let Some(ref tag_norm) = outcome.filter_tag {
+            controller
+                .borrow_mut()
+                .set_filter(CollectionFilter::Tag(tag_norm.clone()));
+        }
+        if let Some(att_id) = outcome.open_lightbox {
+            controller.borrow_mut().open_lightbox(att_id);
+        }
+        if let Some(att_id) = outcome.open_attachment_external {
+            controller
+                .borrow()
+                .request_open_attachment_external(att_id);
+        }
+        if let Some((att_id, cx, cy)) = outcome.open_attachment_menu {
+            controller
+                .borrow_mut()
+                .open_attachment_menu(att_id, cx, cy);
         }
     }
 
@@ -766,7 +1089,7 @@ impl AppController {
         let Some(safe_url) = normalize_link_url(trimmed_url) else {
             Self::show_toast(
                 controller,
-                "Please enter a valid http://, https://, or mailto: URL.".to_string(),
+                "Please enter a valid http://, https://, or mailto: URL.",
             );
             return;
         };
@@ -779,10 +1102,7 @@ impl AppController {
 
     fn open_external_url(controller: &Rc<RefCell<Self>>, raw_url: &str) {
         let Some(safe_url) = normalize_link_url(raw_url) else {
-            Self::show_toast(
-                controller,
-                "Blocked unsafe or invalid link URL.".to_string(),
-            );
+            Self::show_toast(controller, "Blocked unsafe or invalid link URL.");
             return;
         };
         if let Err(err) = Command::new("xdg-open")
@@ -794,7 +1114,7 @@ impl AppController {
         {
             Self::show_toast(
                 controller,
-                format!("Could not open link via xdg-open: {err}"),
+                &format!("Could not open link via xdg-open: {err}"),
             );
         }
     }
@@ -1001,6 +1321,7 @@ impl AppController {
         let outcome = self.editor.pointer_hover(x, y);
         if let Some(ui) = self.ui_weak.upgrade() {
             ui.set_over_table_divider(self.editor.over_table_divider());
+            ui.set_over_interactive(self.editor.over_interactive());
         }
         if outcome.needs_render {
             self.render_canvas(false);
@@ -1011,6 +1332,7 @@ impl AppController {
         let outcome = self.editor.pointer_move(x, y);
         if let Some(ui) = self.ui_weak.upgrade() {
             ui.set_over_table_divider(self.editor.over_table_divider());
+            ui.set_over_interactive(self.editor.over_interactive());
         }
         if outcome.needs_render || outcome.scroll_changed {
             self.render_canvas(false);
@@ -1051,9 +1373,36 @@ impl AppController {
 
         let outcome = {
             let mut state = controller.borrow_mut();
-            if state.selected_note.is_none() {
+            let Some(active_note) = state.selected_note.as_ref() else {
                 return false;
-            }
+            };
+            let active_note_id = active_note.id;
+            let writable_unlocked =
+                active_note.deleted_at.is_none() && !active_note.is_locked;
+
+            let is_paste = mods.ctrl
+                && !mods.alt
+                && !mods.shift
+                && matches!(editor_key, EditorKey::Text(ref t) if t.eq_ignore_ascii_case("v"));
+
+            let prefetched_text = if is_paste {
+                let txt = state.clipboard.get_text();
+                if writable_unlocked
+                    && txt.as_deref().is_none_or(str::is_empty)
+                    && let Some(img) = state.clipboard.get_image()
+                {
+                    state.worker.send(WorkerCommand::ImportClipboardImage {
+                        note_id: active_note_id,
+                        width: img.width,
+                        height: img.height,
+                        rgba: img.rgba,
+                    });
+                    return true;
+                }
+                Some(txt)
+            } else {
+                None
+            };
 
             let Self {
                 editor, clipboard, ..
@@ -1062,7 +1411,10 @@ impl AppController {
             let outcome = editor.key_pressed(
                 &editor_key,
                 mods,
-                || clipboard.get_text(),
+                || match prefetched_text {
+                    Some(txt) => txt,
+                    None => clipboard.get_text(),
+                },
                 Instant::now(),
             );
 
@@ -1127,7 +1479,7 @@ impl AppController {
         }
     }
 
-    fn render_canvas(&mut self, force: bool) {
+    pub(crate) fn render_canvas(&mut self, force: bool) {
         self.sync_canvas_viewport_from_ui();
         let Some(frame) = self.editor.render(force) else {
             return;
@@ -1147,13 +1499,12 @@ impl AppController {
     // App State & Navigation Actions
     // -------------------------------------------------------------------------
 
-    fn show_toast(controller: &Rc<RefCell<Self>>, message: String) {
-        let state = controller.borrow();
-        if let Some(ui) = state.ui_weak.upgrade() {
+    pub(crate) fn set_toast_message_direct(&self, message: &str) {
+        if let Some(ui) = self.ui_weak.upgrade() {
             ui.set_toast_message(message.into());
         }
-        let weak = state.ui_weak.clone();
-        state.toast_timer.start(
+        let weak = self.ui_weak.clone();
+        self.toast_timer.start(
             TimerMode::SingleShot,
             Duration::from_millis(TOAST_DURATION_MS),
             move || {
@@ -1162,6 +1513,11 @@ impl AppController {
                 }
             },
         );
+    }
+
+    pub(crate) fn show_toast(controller: &Rc<RefCell<Self>>, message: &str) {
+        let state = controller.borrow();
+        state.set_toast_message_direct(message);
     }
 
     fn apply_config_to_ui(&mut self) {
@@ -1186,7 +1542,7 @@ impl AppController {
         self.worker.send(WorkerCommand::SaveConfig(self.config.clone()));
     }
 
-    fn toggle_sidebar(&mut self) {
+    pub(crate) fn toggle_sidebar(&mut self) {
         self.config.sidebar_collapsed = !self.config.sidebar_collapsed;
         if let Some(ui) = self.ui_weak.upgrade() {
             ui.set_sidebar_collapsed(self.config.sidebar_collapsed);
@@ -1194,7 +1550,7 @@ impl AppController {
         self.save_config();
     }
 
-    fn toggle_theme(&mut self) {
+    pub(crate) fn toggle_theme(&mut self) {
         self.config.theme = self.config.theme.toggle();
         let dark = self.config.theme.is_dark();
         if let Some(ui) = self.ui_weak.upgrade() {
@@ -1214,7 +1570,7 @@ impl AppController {
         self.save_config();
     }
 
-    fn set_filter(&mut self, filter: CollectionFilter) {
+    pub(crate) fn set_filter(&mut self, filter: CollectionFilter) {
         if self.filter == filter {
             return;
         }
@@ -1223,7 +1579,7 @@ impl AppController {
         self.search_gen += 1;
         self.sync_sidebar_ui();
         self.worker.send(WorkerCommand::RefreshView {
-            filter: self.filter,
+            filter: self.filter.clone(),
             sort_order: self.config.sort_order,
             search_query: self.search_query.clone(),
             search_gen: self.search_gen,
@@ -1244,7 +1600,7 @@ impl AppController {
         self.save_config();
         self.search_gen += 1;
         self.worker.send(WorkerCommand::RefreshView {
-            filter: self.filter,
+            filter: self.filter.clone(),
             sort_order: self.config.sort_order,
             search_query: self.search_query.clone(),
             search_gen: self.search_gen,
@@ -1273,7 +1629,7 @@ impl AppController {
                 }
                 st.flush_pending_save();
                 st.worker.send(WorkerCommand::RefreshView {
-                    filter: st.filter,
+                    filter: st.filter.clone(),
                     sort_order: st.config.sort_order,
                     search_query: st.search_query.clone(),
                     search_gen: st.search_gen,
@@ -1284,7 +1640,7 @@ impl AppController {
         );
     }
 
-    fn create_note(&mut self) {
+    pub(crate) fn create_note(&mut self) {
         self.flush_pending_save();
 
         let target_folder = match self.filter {
@@ -1293,7 +1649,10 @@ impl AppController {
                 self.filter = CollectionFilter::AllNotes;
                 None
             }
-            CollectionFilter::AllNotes | CollectionFilter::Pinned => None,
+            CollectionFilter::AllNotes
+            | CollectionFilter::Pinned
+            | CollectionFilter::SmartFolder(_)
+            | CollectionFilter::Tag(_) => None,
         };
 
         if !self.search_query.is_empty() {
@@ -1303,7 +1662,10 @@ impl AppController {
             }
         }
 
-        if self.filter == CollectionFilter::Pinned {
+        if matches!(
+            self.filter,
+            CollectionFilter::Pinned | CollectionFilter::SmartFolder(_) | CollectionFilter::Tag(_)
+        ) {
             self.filter = CollectionFilter::AllNotes;
         }
 
@@ -1311,14 +1673,14 @@ impl AppController {
         self.sync_sidebar_ui();
         self.worker.send(WorkerCommand::CreateNote {
             folder_id: target_folder,
-            filter: self.filter,
+            filter: self.filter.clone(),
             sort_order: self.config.sort_order,
             search_query: self.search_query.clone(),
             search_gen: self.search_gen,
         });
     }
 
-    fn select_note(&mut self, id: NoteId) {
+    pub(crate) fn select_note(&mut self, id: NoteId) {
         if self.selected_note.as_ref().is_some_and(|n| n.id == id) {
             return;
         }
@@ -1326,7 +1688,7 @@ impl AppController {
         self.worker.send(WorkerCommand::SelectNote { id });
     }
 
-    fn flush_pending_save(&mut self) {
+    pub(crate) fn flush_pending_save(&mut self) {
         self.autosave_timer.stop();
         let Some(pending) = self.pending_save.take() else {
             return;
@@ -1335,7 +1697,7 @@ impl AppController {
             id: pending.id,
             doc: pending.doc,
             revision: pending.revision,
-            filter: self.filter,
+            filter: self.filter.clone(),
             sort_order: self.config.sort_order,
             search_query: self.search_query.clone(),
             search_gen: self.search_gen,
@@ -1356,7 +1718,7 @@ impl AppController {
         self.worker.send(WorkerCommand::TogglePin {
             id,
             pinned: next_pinned,
-            filter: self.filter,
+            filter: self.filter.clone(),
             sort_order: self.config.sort_order,
             search_query: self.search_query.clone(),
             search_gen: self.search_gen,
@@ -1375,7 +1737,7 @@ impl AppController {
         self.search_gen += 1;
         self.worker.send(WorkerCommand::SoftDeleteNote {
             id,
-            filter: self.filter,
+            filter: self.filter.clone(),
             sort_order: self.config.sort_order,
             search_query: self.search_query.clone(),
             search_gen: self.search_gen,
@@ -1393,7 +1755,7 @@ impl AppController {
         self.search_gen += 1;
         self.worker.send(WorkerCommand::RestoreNote {
             id,
-            filter: self.filter,
+            filter: self.filter.clone(),
             sort_order: self.config.sort_order,
             search_query: self.search_query.clone(),
             search_gen: self.search_gen,
@@ -1419,7 +1781,7 @@ impl AppController {
         }
     }
 
-    fn prompt_empty_trash(&mut self) {
+    pub(crate) fn prompt_empty_trash(&mut self) {
         if self.counts.recently_deleted == 0 {
             return;
         }
@@ -1465,7 +1827,16 @@ impl AppController {
             ConfirmAction::DeleteFolder { id } => {
                 self.worker.send(WorkerCommand::DeleteFolder {
                     id,
-                    active_filter: self.filter,
+                    active_filter: self.filter.clone(),
+                    sort_order: self.config.sort_order,
+                    search_query: self.search_query.clone(),
+                    search_gen: self.search_gen,
+                });
+            }
+            ConfirmAction::DeleteSmartFolder { id } => {
+                self.worker.send(WorkerCommand::DeleteSmartFolder {
+                    id,
+                    active_filter: self.filter.clone(),
                     sort_order: self.config.sort_order,
                     search_query: self.search_query.clone(),
                     search_gen: self.search_gen,
@@ -1474,7 +1845,7 @@ impl AppController {
             ConfirmAction::PermanentlyDeleteNote { id } => {
                 self.worker.send(WorkerCommand::PermanentlyDeleteNote {
                     id,
-                    filter: self.filter,
+                    filter: self.filter.clone(),
                     sort_order: self.config.sort_order,
                     search_query: self.search_query.clone(),
                     search_gen: self.search_gen,
@@ -1482,7 +1853,7 @@ impl AppController {
             }
             ConfirmAction::EmptyRecentlyDeleted => {
                 self.worker.send(WorkerCommand::EmptyRecentlyDeleted {
-                    filter: self.filter,
+                    filter: self.filter.clone(),
                     sort_order: self.config.sort_order,
                     search_query: self.search_query.clone(),
                     search_gen: self.search_gen,
@@ -1498,7 +1869,7 @@ impl AppController {
         }
     }
 
-    fn open_new_folder_dialog(&mut self, parent_id: Option<FolderId>) {
+    pub(crate) fn open_new_folder_dialog(&mut self, parent_id: Option<FolderId>) {
         let title = if let Some(pid) = parent_id {
             let parent_name = self
                 .folders
@@ -1612,7 +1983,7 @@ impl AppController {
         self.worker.send(WorkerCommand::MoveNote {
             id,
             folder_id,
-            filter: self.filter,
+            filter: self.filter.clone(),
             sort_order: self.config.sort_order,
             search_query: self.search_query.clone(),
             search_gen: self.search_gen,
@@ -1628,32 +1999,53 @@ impl AppController {
     fn apply_snapshot(&mut self, snapshot: ViewSnapshot) {
         self.counts = snapshot.counts;
         self.folders = snapshot.folders;
+        self.smart_folders = snapshot.smart_folders;
+        self.tags = snapshot.tags;
         self.notes = snapshot.notes;
         self.sync_sidebar_ui();
         self.sync_note_list_model();
     }
 
-    fn sync_sidebar_ui(&self) {
+    pub(crate) fn sync_sidebar_ui(&self) {
         let Some(ui) = self.ui_weak.upgrade() else {
             return;
         };
 
-        let (active_nav, collection_title) = match self.filter {
-            CollectionFilter::AllNotes => ("all", "All Notes".to_string()),
-            CollectionFilter::Pinned => ("pinned", "Pinned".to_string()),
-            CollectionFilter::RecentlyDeleted => ("deleted", "Recently Deleted".to_string()),
+        let (active_nav, collection_title, active_tag_label) = match &self.filter {
+            CollectionFilter::AllNotes => ("all", "All Notes".to_string(), String::new()),
+            CollectionFilter::Pinned => ("pinned", "Pinned".to_string(), String::new()),
+            CollectionFilter::RecentlyDeleted => {
+                ("deleted", "Recently Deleted".to_string(), String::new())
+            }
             CollectionFilter::Folder(fid) => {
                 let name = self
                     .folders
                     .iter()
-                    .find(|f| f.folder.id == fid)
+                    .find(|f| f.folder.id == *fid)
                     .map_or_else(|| "Folder".to_string(), |f| f.folder.name.clone());
-                ("folder", name)
+                ("folder", name, String::new())
+            }
+            CollectionFilter::SmartFolder(sfid) => {
+                let name = self
+                    .smart_folders
+                    .iter()
+                    .find(|s| s.folder.id == *sfid)
+                    .map_or_else(|| "Smart Folder".to_string(), |s| s.folder.name.clone());
+                ("smart", name, String::new())
+            }
+            CollectionFilter::Tag(tag_norm) => {
+                let display = self
+                    .tags
+                    .iter()
+                    .find(|t| t.name_norm == *tag_norm)
+                    .map_or_else(|| tag_norm.clone(), |t| t.display_name.clone());
+                ("tag", format!("#{display}"), display)
             }
         };
 
         ui.set_active_nav(active_nav.into());
         ui.set_collection_title(collection_title.into());
+        ui.set_active_tag_label(active_tag_label.into());
         ui.set_collection_note_count(self.notes.len() as i32);
         ui.set_all_count(self.counts.all_notes as i32);
         ui.set_pinned_count(self.counts.pinned as i32);
@@ -1672,6 +2064,21 @@ impl AppController {
             .collect();
 
         ui.set_folders(ModelRc::from(Rc::new(VecModel::from(folder_rows))));
+
+        let sf_rows: Vec<SmartFolderRow> = self
+            .smart_folders
+            .iter()
+            .map(|item| SmartFolderRow {
+                id: item.folder.id.to_string().into(),
+                name: item.folder.name.clone().into(),
+                note_count: item.note_count as i32,
+                selected: self.filter == CollectionFilter::SmartFolder(item.folder.id),
+            })
+            .collect();
+        ui.set_smart_folders(ModelRc::from(Rc::new(VecModel::from(sf_rows))));
+
+        let chip_lines = pack_tag_chip_lines(&self.tags, &self.filter);
+        ui.set_tag_chip_lines(ModelRc::from(Rc::new(VecModel::from(chip_lines))));
     }
 
     fn sync_note_list_model(&self) {
@@ -1683,7 +2090,10 @@ impl AppController {
         let in_deleted = matches!(self.filter, CollectionFilter::RecentlyDeleted);
         let show_folder_badge = matches!(
             self.filter,
-            CollectionFilter::AllNotes | CollectionFilter::Pinned
+            CollectionFilter::AllNotes
+                | CollectionFilter::Pinned
+                | CollectionFilter::SmartFolder(_)
+                | CollectionFilter::Tag(_)
         );
         let selected_id = self.selected_note.as_ref().map(|n| n.id);
 
@@ -1746,12 +2156,24 @@ impl AppController {
             ui.set_blocks_popover_open(false);
             ui.set_table_popover_open(false);
             ui.set_link_popover_open(false);
+            ui.set_attachment_menu_open(false);
+            ui.set_caption_dialog_open(false);
+            ui.set_lightbox_open(false);
+            ui.set_lightbox_loading(false);
+            ui.set_lightbox_image(Image::default());
+            self.active_menu_attachment = None;
+            self.active_caption_attachment = None;
+            self.lightbox_attachment = None;
             ui.set_over_table_divider(false);
+            ui.set_over_interactive(false);
         }
 
         if let Some(ref note) = self.selected_note {
             let doc = note.document.clone().unwrap_or_default();
             let read_only = note.deleted_at.is_some() || note.is_locked;
+            let should_load_attachments = !note.is_locked
+                && (note.has_attachments || document_has_attachment_block(&doc));
+            let active_note_id = note.id;
             self.editor.load_document(doc, read_only);
 
             if switching_note {
@@ -1788,6 +2210,10 @@ impl AppController {
             self.sync_formatting_ui();
             self.sync_find_status_ui();
             self.render_canvas(true);
+
+            if should_load_attachments {
+                self.request_load_note_attachments(active_note_id);
+            }
 
             if focus_canvas {
                 ui.invoke_focus_editor_canvas();
@@ -1986,4 +2412,49 @@ fn format_editor_meta_timestamp(note: &Note) -> String {
     } else {
         local_dt.format("Edited %b %-d, %Y at %H:%M").to_string()
     }
+}
+
+pub(crate) fn pack_tag_chip_lines(tags: &[TagInfo], filter: &CollectionFilter) -> Vec<TagChipLine> {
+    const MAX_LINE_WIDTH: f32 = 194.0;
+    const CHIP_GAP: f32 = 5.0;
+
+    let mut lines: Vec<TagChipLine> = Vec::new();
+    let mut current: Vec<TagRow> = Vec::new();
+    let mut current_w = 0.0f32;
+
+    for tag in tags {
+        let count_digits = tag.note_count.to_string().len();
+        let display_chars = tag.display_name.chars().count().min(18);
+        let est_w = (36.0 + (display_chars as f32) * 6.6 + (count_digits as f32) * 6.2).min(188.0);
+        let needed = if current.is_empty() {
+            est_w
+        } else {
+            current_w + CHIP_GAP + est_w
+        };
+        if !current.is_empty() && needed > MAX_LINE_WIDTH {
+            lines.push(TagChipLine {
+                items: ModelRc::from(Rc::new(VecModel::from(std::mem::take(&mut current)))),
+            });
+            current_w = 0.0;
+        }
+        let selected = matches!(filter, CollectionFilter::Tag(norm) if norm == &tag.name_norm);
+        current_w = if current.is_empty() {
+            est_w
+        } else {
+            current_w + CHIP_GAP + est_w
+        };
+        current.push(TagRow {
+            name_norm: tag.name_norm.clone().into(),
+            display_name: tag.display_name.clone().into(),
+            note_count: tag.note_count as i32,
+            selected,
+        });
+    }
+
+    if !current.is_empty() {
+        lines.push(TagChipLine {
+            items: ModelRc::from(Rc::new(VecModel::from(current))),
+        });
+    }
+    lines
 }

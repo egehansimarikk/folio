@@ -1,10 +1,13 @@
+use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use folio_core::{
-    ActiveFormatting, BlockKind, DocPos, Document, EditKind, FindMatch, HighlightColor, ListType,
-    MarkFlags, RichClipboardFragment, Selection, SpanStyle, TextStyle, UndoHistory, ops, table_ops,
+    ActiveFormatting, AttachmentDisplay, AttachmentId, BlockKind, DocPos, Document, EditKind,
+    FindMatch, HighlightColor, ListType, MarkFlags, RichClipboardFragment, Selection, SpanStyle,
+    TextStyle, UndoHistory, attachment_ops, ops, table_ops,
 };
 
+use crate::attachments::{AttachmentHit, AttachmentRenderData};
 use crate::layout::DocumentLayout;
 use crate::renderer::{RenderedFrame, render_viewport};
 use crate::theme::EditorPalette;
@@ -48,6 +51,10 @@ pub struct EditorOutcome {
     pub clipboard_write: Option<String>,
     pub open_url: Option<String>,
     pub request_open_link: bool,
+    pub filter_tag: Option<String>,
+    pub open_lightbox: Option<AttachmentId>,
+    pub open_attachment_external: Option<AttachmentId>,
+    pub open_attachment_menu: Option<(AttachmentId, i32, i32)>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -86,6 +93,10 @@ pub struct RichEditor {
     dragging: bool,
     table_resize: Option<TableResizeDrag>,
     hovered_table_divider: Option<(usize, usize)>,
+    hovered_interactive: bool,
+    pending_tag_click: Option<(String, f32, f32)>,
+    pending_attachment_click: Option<(AttachmentHit, f32, f32)>,
+    attachments: HashMap<AttachmentId, AttachmentRenderData>,
     last_click: Option<(Instant, f32, f32, u8)>,
     internal_clipboard: Option<(String, RichClipboardFragment)>,
     find_query: String,
@@ -127,6 +138,10 @@ impl RichEditor {
             dragging: false,
             table_resize: None,
             hovered_table_divider: None,
+            hovered_interactive: false,
+            pending_tag_click: None,
+            pending_attachment_click: None,
+            attachments: HashMap::new(),
             last_click: None,
             internal_clipboard: None,
             find_query: String::new(),
@@ -158,6 +173,11 @@ impl RichEditor {
     /// Returns true while hovering or dragging a resizable table column divider.
     pub fn over_table_divider(&self) -> bool {
         self.table_resize.is_some() || self.hovered_table_divider.is_some()
+    }
+
+    /// Returns true when hovering an interactive inline element (tag, link, checkbox, attachment).
+    pub fn over_interactive(&self) -> bool {
+        self.hovered_interactive
     }
 
     pub fn is_read_only(&self) -> bool {
@@ -276,12 +296,131 @@ impl RichEditor {
         self.dragging = false;
         self.table_resize = None;
         self.hovered_table_divider = None;
+        self.hovered_interactive = false;
+        self.pending_tag_click = None;
+        self.pending_attachment_click = None;
+        self.attachments.clear();
         self.last_click = None;
         self.caret_visible = true;
         self.layout.invalidate_all();
-        self.layout.sync_document(&self.doc, self.palette);
+        self.layout
+            .sync_document_with_attachments(&self.doc, self.palette, &self.attachments);
         self.recompute_find_matches(false);
         self.needs_render = true;
+    }
+
+    /// Replaces the attachment metadata/preview cache for the active document and re-syncs layout.
+    pub fn set_attachment_cache(
+        &mut self,
+        cache: HashMap<AttachmentId, AttachmentRenderData>,
+    ) -> bool {
+        self.attachments = cache;
+        self.layout.invalidate_all();
+        self.layout
+            .sync_document_with_attachments(&self.doc, self.palette, &self.attachments);
+        self.clamp_scroll();
+        self.needs_render = true;
+        true
+    }
+
+    /// Inserts or refreshes a single attachment entry in the render cache and re-syncs layout.
+    pub fn upsert_attachment_data(&mut self, data: AttachmentRenderData) {
+        self.attachments.insert(data.id, data);
+        self.layout.invalidate_all();
+        self.layout
+            .sync_document_with_attachments(&self.doc, self.palette, &self.attachments);
+        self.clamp_scroll();
+        self.needs_render = true;
+    }
+
+    /// Returns cached render metadata for an attachment if loaded.
+    pub fn attachment_meta(&self, id: AttachmentId) -> Option<&AttachmentRenderData> {
+        self.attachments.get(&id)
+    }
+
+    /// Returns the current caption stored on the first block referencing `id`.
+    pub fn attachment_caption(&self, id: AttachmentId) -> String {
+        self.doc
+            .blocks
+            .iter()
+            .find_map(|b| match &b.kind {
+                BlockKind::Attachment {
+                    attachment_id,
+                    caption,
+                    ..
+                } if *attachment_id == id => caption.clone(),
+                _ => None,
+            })
+            .unwrap_or_default()
+    }
+
+    /// Inserts a `BlockKind::Attachment` node into the document with undo history support.
+    pub fn insert_attachment(
+        &mut self,
+        attachment_id: AttachmentId,
+        display: AttachmentDisplay,
+        caption: Option<String>,
+        now: Instant,
+    ) -> EditorOutcome {
+        let mut outcome = EditorOutcome::default();
+        if self.read_only {
+            return outcome;
+        }
+        let target_sel = if self.active_cell.is_some() {
+            Selection::caret(DocPos::new(self.selection.head.block, 0))
+        } else {
+            self.selection
+        };
+        if let Some(patch) = attachment_ops::insert_attachment(
+            &mut self.doc,
+            target_sel,
+            attachment_id,
+            caption,
+            display,
+        ) {
+            self.finish_edit(patch, EditKind::Discrete, now, &mut outcome);
+        }
+        outcome
+    }
+
+    /// Updates the caption on an attachment block with undo history support.
+    pub fn update_attachment_caption(
+        &mut self,
+        attachment_id: AttachmentId,
+        caption: Option<String>,
+        now: Instant,
+    ) -> EditorOutcome {
+        let mut outcome = EditorOutcome::default();
+        if self.read_only {
+            return outcome;
+        }
+        if let Some(patch) = attachment_ops::update_attachment_caption(
+            &mut self.doc,
+            attachment_id,
+            caption,
+            self.selection,
+        ) {
+            self.finish_edit(patch, EditKind::Discrete, now, &mut outcome);
+        }
+        outcome
+    }
+
+    /// Removes the attachment block referencing `attachment_id` with undo history support.
+    pub fn remove_attachment_block(
+        &mut self,
+        attachment_id: AttachmentId,
+        now: Instant,
+    ) -> EditorOutcome {
+        let mut outcome = EditorOutcome::default();
+        if self.read_only {
+            return outcome;
+        }
+        if let Some(patch) =
+            attachment_ops::remove_attachment_block(&mut self.doc, attachment_id, self.selection)
+        {
+            self.finish_edit(patch, EditKind::Discrete, now, &mut outcome);
+        }
+        outcome
     }
 
     pub fn set_viewport(&mut self, width: f32, height: f32, scale_factor: f32) -> bool {
@@ -300,7 +439,8 @@ impl RichEditor {
         self.viewport_height = h;
         self.scale_factor = s;
         if self.layout.set_viewport_width(w) {
-            self.layout.sync_document(&self.doc, self.palette);
+            self.layout
+                .sync_document_with_attachments(&self.doc, self.palette, &self.attachments);
         }
         self.clamp_scroll();
         self.needs_render = true;
@@ -313,7 +453,8 @@ impl RichEditor {
         }
         self.palette = EditorPalette::for_dark_mode(dark);
         self.layout.invalidate_all();
-        self.layout.sync_document(&self.doc, self.palette);
+        self.layout
+            .sync_document_with_attachments(&self.doc, self.palette, &self.attachments);
         self.needs_render = true;
         true
     }
@@ -842,12 +983,26 @@ impl RichEditor {
     // Pointer & Keyboard Input
     // -------------------------------------------------------------------------
 
-    /// Tracks non-pressed pointer hover to highlight draggable table column dividers.
+    /// Tracks non-pressed pointer hover to highlight draggable table column dividers and
+    /// interactive inline targets (`#tags`, checkboxes, links, attachments).
     pub fn pointer_hover(&mut self, x: f32, y: f32) -> EditorOutcome {
-        if self.read_only || self.table_resize.is_some() {
+        if self.table_resize.is_some() {
             return EditorOutcome::default();
         }
-        let hit = self.layout.hit_test_table_divider(x, y + self.scroll_y);
+        let doc_y = y + self.scroll_y;
+        let interactive = self.layout.hit_test_checkbox(x, doc_y).is_some()
+            || self
+                .layout
+                .hit_test_attachment(x, doc_y, self.scroll_y)
+                .is_some()
+            || self.layout.tag_at_point(&self.doc, x, doc_y).is_some()
+            || self.layout.link_at_point(&self.doc, x, doc_y).is_some();
+        self.hovered_interactive = interactive;
+
+        if self.read_only {
+            return EditorOutcome::default();
+        }
+        let hit = self.layout.hit_test_table_divider(x, doc_y);
         if hit != self.hovered_table_divider {
             self.hovered_table_divider = hit;
             self.needs_render = true;
@@ -859,15 +1014,35 @@ impl RichEditor {
         EditorOutcome::default()
     }
 
+    /// Handles secondary (right) click at viewport-local logical coordinates `(x, y)`.
+    pub fn secondary_click(&mut self, x: f32, y: f32) -> EditorOutcome {
+        let doc_y = y + self.scroll_y;
+        if let Some(hit) = self.layout.hit_test_attachment(x, doc_y, self.scroll_y) {
+            self.dragging = false;
+            self.pending_tag_click = None;
+            self.pending_attachment_click = None;
+            self.active_cell = None;
+            self.selection = Selection::caret(DocPos::new(hit.block_idx, 0));
+            self.needs_render = true;
+            return EditorOutcome {
+                consumed: true,
+                needs_render: true,
+                open_attachment_menu: Some((hit.attachment_id, x.round() as i32, y.round() as i32)),
+                ..Default::default()
+            };
+        }
+        EditorOutcome::default()
+    }
+
     /// Handles pointer press at viewport-local logical coordinates `(x, y)`.
     /// Supports table column divider drags, table cell editing, interactive checklist toggles,
-    /// single-click caret placement, Shift+click range extension, double-click word selection,
-    /// and triple-click paragraph selection.
+    /// attachment cards/lightbox, inline `#tag` filtering, single-click caret placement,
+    /// `Shift+Click` range extension, double-click word selection, and triple-click paragraph selection.
     pub fn pointer_down(&mut self, x: f32, y: f32, shift: bool, now: Instant) -> EditorOutcome {
         self.pointer_down_with_mods(x, y, shift, false, now)
     }
 
-    /// Extended pointer press supporting `ctrl` for `Ctrl+Click` link activation.
+    /// Extended pointer press supporting `ctrl` for `Ctrl+Click` link and tag activation.
     pub fn pointer_down_with_mods(
         &mut self,
         x: f32,
@@ -878,6 +1053,8 @@ impl RichEditor {
     ) -> EditorOutcome {
         self.history.break_coalescing();
         self.pending_style = None;
+        self.pending_tag_click = None;
+        self.pending_attachment_click = None;
         self.caret_visible = true;
         self.preferred_x = None;
 
@@ -929,12 +1106,50 @@ impl RichEditor {
             return outcome;
         }
 
+        // 2b. Attachment card / image / `•••` menu pill click.
+        if let Some(hit) = self.layout.hit_test_attachment(x, doc_y, self.scroll_y) {
+            self.dragging = false;
+            self.last_click = None;
+            self.active_cell = None;
+            self.selection = Selection::caret(DocPos::new(hit.block_idx, 0));
+            self.needs_render = true;
+            if hit.hit_menu_button {
+                return EditorOutcome {
+                    consumed: true,
+                    needs_render: true,
+                    open_attachment_menu: Some((
+                        hit.attachment_id,
+                        x.round() as i32,
+                        y.round() as i32,
+                    )),
+                    ..Default::default()
+                };
+            }
+            self.pending_attachment_click = Some((hit, x, y));
+            return EditorOutcome {
+                consumed: true,
+                needs_render: true,
+                formatting_changed: true,
+                ..Default::default()
+            };
+        }
+
         // 3. Ctrl+Click on a link opens the URL safely without disturbing selection.
         if ctrl && let Some(url) = self.layout.link_at_point(&self.doc, x, doc_y) {
             self.dragging = false;
             return EditorOutcome {
                 consumed: true,
                 open_url: Some(url),
+                ..Default::default()
+            };
+        }
+
+        // 3b. Ctrl+Click on an inline #tag filters immediately without disturbing selection.
+        if ctrl && let Some(tag_norm) = self.layout.tag_at_point(&self.doc, x, doc_y) {
+            self.dragging = false;
+            return EditorOutcome {
+                consumed: true,
+                filter_tag: Some(tag_norm),
                 ..Default::default()
             };
         }
@@ -1000,6 +1215,9 @@ impl RichEditor {
                     self.selection.head = hit;
                 } else {
                     self.selection = Selection::caret(hit);
+                    if let Some(tag_norm) = self.layout.tag_at_point(&self.doc, x, doc_y) {
+                        self.pending_tag_click = Some((tag_norm, x, y));
+                    }
                 }
                 self.dragging = true;
             }
@@ -1029,6 +1247,16 @@ impl RichEditor {
 
     /// Extends drag selection or updates live table column divider resizing while pointer is held.
     pub fn pointer_move(&mut self, x: f32, y: f32) -> EditorOutcome {
+        if let Some((_, px, py)) = self.pending_tag_click
+            && (x - px).hypot(y - py) > 5.0
+        {
+            self.pending_tag_click = None;
+        }
+        if let Some((_, px, py)) = self.pending_attachment_click
+            && (x - px).hypot(y - py) > 5.0
+        {
+            self.pending_attachment_click = None;
+        }
         if let Some(ref drag) = self.table_resize {
             let table_w = self.layout.column_width().max(120.0);
             let delta_frac = (x - drag.start_x) / table_w;
@@ -1039,7 +1267,8 @@ impl RichEditor {
             {
                 *col_widths = next_widths;
                 self.layout.mark_blocks_dirty(drag.block..drag.block + 1);
-                self.layout.sync_document(&self.doc, self.palette);
+                self.layout
+                    .sync_document_with_attachments(&self.doc, self.palette, &self.attachments);
                 self.needs_render = true;
                 return EditorOutcome {
                     consumed: true,
@@ -1125,10 +1354,22 @@ impl RichEditor {
         let _ = self.pointer_up_with_time(Instant::now());
     }
 
-    /// Finishes drag selection or commits an active table column resize drag to `UndoHistory`.
+    /// Finishes drag selection, emits pending `#tag` filter or attachment activation, or commits table resize.
     pub fn pointer_up_with_time(&mut self, now: Instant) -> EditorOutcome {
         self.dragging = false;
         let mut outcome = EditorOutcome::default();
+        if let Some((tag_norm, _, _)) = self.pending_tag_click.take()
+            && self.selection.is_collapsed()
+        {
+            outcome.filter_tag = Some(tag_norm);
+        }
+        if let Some((hit, _, _)) = self.pending_attachment_click.take() {
+            if hit.is_image {
+                outcome.open_lightbox = Some(hit.attachment_id);
+            } else {
+                outcome.open_attachment_external = Some(hit.attachment_id);
+            }
+        }
         if let Some(drag) = self.table_resize.take() {
             self.hovered_table_divider = None;
             if let Some(BlockKind::Table { col_widths, .. }) =
@@ -2142,7 +2383,8 @@ impl RichEditor {
         } else {
             self.layout.invalidate_all();
         }
-        self.layout.sync_document(&self.doc, self.palette);
+        self.layout
+            .sync_document_with_attachments(&self.doc, self.palette, &self.attachments);
         if !self.find_query.is_empty() {
             let _ = self.recompute_find_matches(false);
         }
@@ -2168,7 +2410,8 @@ impl RichEditor {
         self.preferred_x = None;
         self.caret_visible = true;
         self.layout.invalidate_all();
-        self.layout.sync_document(&self.doc, self.palette);
+        self.layout
+            .sync_document_with_attachments(&self.doc, self.palette, &self.attachments);
         if !self.find_query.is_empty() {
             let _ = self.recompute_find_matches(false);
         }
@@ -2897,5 +3140,200 @@ mod tests {
             panic!("expected table");
         };
         assert!((undone_w[0] - 0.5).abs() < 1e-3);
+    }
+
+    #[test]
+    fn inline_tag_click_and_ctrl_click_filter_without_breaking_drag_selection() {
+        let mut editor = RichEditor::new();
+        editor.set_viewport(640.0, 400.0, 1.0);
+        editor.load_document(
+            Document::from_title_and_plain_body("Başlık", "Bugün #Işık testi yapılıyor"),
+            false,
+        );
+
+        let tag_start = "Bugün #Iş".len();
+        let rect = editor.layout.caret_rect(DocPos::new(1, tag_start));
+        let tx = rect.x;
+        let ty = rect.y + rect.height * 0.5;
+        let t0 = Instant::now();
+
+        // Plain click + release without drag filters by canonical Turkish tag key ("işık").
+        let _ = editor.pointer_down(tx, ty, false, t0);
+        let up = editor.pointer_up_with_time(t0 + Duration::from_millis(40));
+        assert_eq!(up.filter_tag.as_deref(), Some("işık"));
+
+        // Ctrl+Click filters immediately on pointer_down.
+        let ctrl_down = editor.pointer_down_with_mods(
+            tx,
+            ty,
+            false,
+            true,
+            t0 + Duration::from_millis(500),
+        );
+        assert_eq!(ctrl_down.filter_tag.as_deref(), Some("işık"));
+
+        // Dragging across the tag selects text and must NOT emit filter_tag.
+        let _ = editor.pointer_down(tx, ty, false, t0 + Duration::from_millis(1100));
+        let _ = editor.pointer_move(tx + 90.0, ty);
+        let drag_up = editor.pointer_up_with_time(t0 + Duration::from_millis(1150));
+        assert_eq!(drag_up.filter_tag, None);
+        assert!(!editor.selection().is_collapsed());
+    }
+
+    #[test]
+    fn attachment_insert_caption_remove_hit_test_render_and_undo_redo() {
+        use crate::attachments::AttachmentPreviewPixels;
+
+        let mut editor = RichEditor::new();
+        editor.set_viewport(720.0, 640.0, 2.0);
+        editor.set_focused(true);
+        editor.load_document(Document::from_title_and_plain_body("Attachments", ""), false);
+
+        let t0 = Instant::now();
+        let img_id = AttachmentId::new();
+        editor.upsert_attachment_data(AttachmentRenderData {
+            id: img_id,
+            filename: "photo.png".into(),
+            mime_type: "image/png".into(),
+            byte_size: 4096,
+            width: Some(120),
+            height: Some(80),
+            is_image: true,
+            preview: Some(AttachmentPreviewPixels {
+                width: 2,
+                height: 2,
+                rgba: vec![
+                    255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 0, 255,
+                ],
+            }),
+        });
+        let ins_img = editor.insert_attachment(img_id, AttachmentDisplay::Inline, None, t0);
+        assert!(ins_img.doc_changed);
+
+        let pdf_id = AttachmentId::new();
+        editor.upsert_attachment_data(AttachmentRenderData {
+            id: pdf_id,
+            filename: "report.pdf".into(),
+            mime_type: "application/pdf".into(),
+            byte_size: 2048,
+            width: None,
+            height: None,
+            is_image: false,
+            preview: None,
+        });
+        let ins_pdf = editor.insert_attachment(
+            pdf_id,
+            AttachmentDisplay::Card,
+            Some("Q4 Summary".into()),
+            t0 + Duration::from_millis(20),
+        );
+        assert!(ins_pdf.doc_changed);
+
+        // Renders valid opaque HiDPI RGBA8 frame containing both inline image & file card.
+        let frame = editor.render(true).expect("attachment frame");
+        assert_eq!(frame.width, 1440);
+        assert_eq!(frame.height, 1280);
+        assert!(
+            frame
+                .rgba_bytes
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|px| px[3] == 255)
+        );
+
+        // Find block screen rects for hit-testing.
+        let img_idx = editor
+            .document()
+            .blocks
+            .iter()
+            .position(|b| {
+                matches!(
+                    b.kind,
+                    BlockKind::Attachment {
+                        attachment_id, ..
+                    } if attachment_id == img_id
+                )
+            })
+            .expect("image block");
+        let img_blk = &editor.layout.blocks[img_idx];
+        let img_att = img_blk.attachment_layout.as_deref().unwrap();
+        let ix = editor.layout.column_x() + 20.0;
+        let iy = img_blk.text_y + 20.0;
+        let mx = editor.layout.column_x() + img_att.menu_btn_rect.x + 6.0;
+        let my = img_blk.text_y + img_att.menu_btn_rect.y + 6.0;
+
+        // Clicking image opens lightbox.
+        let _ = editor.pointer_down(ix, iy, false, t0 + Duration::from_millis(40));
+        let up = editor.pointer_up_with_time(t0 + Duration::from_millis(60));
+        assert_eq!(up.open_lightbox, Some(img_id));
+
+        // Clicking menu pill on image opens attachment menu.
+        let menu_out = editor.pointer_down(mx, my, false, t0 + Duration::from_millis(500));
+        assert_eq!(menu_out.open_attachment_menu.map(|m| m.0), Some(img_id));
+
+        // Clicking PDF card opens external app; right-clicking opens menu.
+        let pdf_idx = editor
+            .document()
+            .blocks
+            .iter()
+            .position(|b| {
+                matches!(
+                    b.kind,
+                    BlockKind::Attachment {
+                        attachment_id, ..
+                    } if attachment_id == pdf_id
+                )
+            })
+            .expect("pdf block");
+        let pdf_blk = &editor.layout.blocks[pdf_idx];
+        let px = editor.layout.column_x() + 40.0;
+        let py = pdf_blk.text_y + 25.0;
+        let _ = editor.pointer_down(px, py, false, t0 + Duration::from_millis(900));
+        let pdf_up = editor.pointer_up_with_time(t0 + Duration::from_millis(920));
+        assert_eq!(pdf_up.open_attachment_external, Some(pdf_id));
+        let rclick = editor.secondary_click(px, py);
+        assert_eq!(rclick.open_attachment_menu.map(|m| m.0), Some(pdf_id));
+
+        // Caption update + undo/redo.
+        let cap_out = editor.update_attachment_caption(
+            img_id,
+            Some("Updated Caption".into()),
+            t0 + Duration::from_millis(1000),
+        );
+        assert!(cap_out.doc_changed);
+        assert_eq!(editor.attachment_caption(img_id), "Updated Caption");
+
+        let _ = editor.key_pressed(
+            &EditorKey::Text("z".into()),
+            KeyModifiers {
+                ctrl: true,
+                ..Default::default()
+            },
+            || None,
+            t0 + Duration::from_millis(1010),
+        );
+        assert_eq!(editor.attachment_caption(img_id), "");
+
+        // Remove block + undo restores it.
+        let rm = editor.remove_attachment_block(img_id, t0 + Duration::from_millis(1020));
+        assert!(rm.doc_changed);
+        assert_eq!(editor.attachment_meta(img_id).map(|m| m.id), Some(img_id));
+        let _ = editor.key_pressed(
+            &EditorKey::Text("z".into()),
+            KeyModifiers {
+                ctrl: true,
+                ..Default::default()
+            },
+            || None,
+            t0 + Duration::from_millis(1030),
+        );
+        assert!(
+            editor
+                .document()
+                .blocks
+                .iter()
+                .any(|b| matches!(b.kind, BlockKind::Attachment { attachment_id, .. } if attachment_id == img_id))
+        );
     }
 }

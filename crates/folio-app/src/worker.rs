@@ -1,12 +1,35 @@
+use std::path::PathBuf;
 use std::thread::{self, JoinHandle};
 
 use crossbeam_channel::{Sender, unbounded};
 use folio_core::{
-    AppConfig, CollectionFilter, Document, FolderId, FolderTreeItem, Note, NoteId, NoteSummary,
-    SidebarCounts, SortOrder,
+    AppConfig, AttachmentId, CollectionFilter, Document, FolderId, FolderTreeItem, Note, NoteId,
+    NoteSummary, SidebarCounts, SmartFolderId, SmartFolderRules, SmartFolderSummary, SortOrder,
+    TagInfo, is_image_mime,
 };
-use folio_storage::{NoteRepository, StorageError, StoragePaths, load_config, save_config};
+use folio_storage::{
+    NoteRepository, StorageError, StoragePaths, encode_rgba_to_png, load_config, save_config,
+};
 use tracing::{error, info};
+
+#[derive(Debug, Clone)]
+pub struct AttachmentPreviewPayload {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+}
+
+#[derive(Debug, Clone)]
+pub struct LoadedAttachment {
+    pub id: AttachmentId,
+    pub filename: String,
+    pub mime_type: String,
+    pub byte_size: u64,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    pub is_image: bool,
+    pub preview: Option<AttachmentPreviewPayload>,
+}
 
 #[derive(Debug)]
 pub enum WorkerCommand {
@@ -96,6 +119,56 @@ pub enum WorkerCommand {
         search_query: String,
         search_gen: u64,
     },
+    CreateSmartFolder {
+        name: String,
+        rules: SmartFolderRules,
+        sort_order: SortOrder,
+        search_query: String,
+        search_gen: u64,
+    },
+    UpdateSmartFolder {
+        id: SmartFolderId,
+        name: String,
+        rules: SmartFolderRules,
+        sort_order: SortOrder,
+        search_query: String,
+        search_gen: u64,
+    },
+    DeleteSmartFolder {
+        id: SmartFolderId,
+        active_filter: CollectionFilter,
+        sort_order: SortOrder,
+        search_query: String,
+        search_gen: u64,
+    },
+    PreviewSmartFolderCount {
+        rules: SmartFolderRules,
+        preview_gen: u64,
+    },
+    LoadQuickSwitcherIndex,
+    ImportAttachmentFiles {
+        note_id: NoteId,
+        paths: Vec<PathBuf>,
+    },
+    ImportClipboardImage {
+        note_id: NoteId,
+        width: u32,
+        height: u32,
+        rgba: Vec<u8>,
+    },
+    LoadNoteAttachments {
+        note_id: NoteId,
+    },
+    LoadLightboxImage {
+        attachment_id: AttachmentId,
+    },
+    OpenAttachmentExternal {
+        attachment_id: AttachmentId,
+    },
+    SaveAttachmentCopy {
+        attachment_id: AttachmentId,
+        dest_path: PathBuf,
+    },
     SaveConfig(AppConfig),
     ShutdownFlush {
         pending_save: Option<(NoteId, Document)>,
@@ -107,6 +180,8 @@ pub enum WorkerCommand {
 pub struct ViewSnapshot {
     pub counts: SidebarCounts,
     pub folders: Vec<FolderTreeItem>,
+    pub smart_folders: Vec<SmartFolderSummary>,
+    pub tags: Vec<TagInfo>,
     pub notes: Vec<NoteSummary>,
     pub search_gen: u64,
 }
@@ -148,6 +223,48 @@ pub enum WorkerEvent {
         deleted_id: FolderId,
         snapshot: ViewSnapshot,
         selected_note: Option<Note>,
+    },
+    SmartFolderSaved {
+        id: SmartFolderId,
+        snapshot: ViewSnapshot,
+        selected_note: Option<Note>,
+    },
+    SmartFolderDeleted {
+        deleted_id: SmartFolderId,
+        snapshot: ViewSnapshot,
+        selected_note: Option<Note>,
+    },
+    SmartFolderPreviewCount {
+        count: usize,
+        preview_gen: u64,
+    },
+    QuickSwitcherIndexLoaded {
+        notes: Vec<NoteSummary>,
+        folders: Vec<FolderTreeItem>,
+        smart_folders: Vec<SmartFolderSummary>,
+        tags: Vec<TagInfo>,
+    },
+    NoteAttachmentsLoaded {
+        note_id: NoteId,
+        items: Vec<LoadedAttachment>,
+    },
+    AttachmentsImported {
+        note_id: NoteId,
+        items: Vec<LoadedAttachment>,
+    },
+    LightboxImageLoaded {
+        attachment_id: AttachmentId,
+        filename: String,
+        byte_size: u64,
+        width: u32,
+        height: u32,
+        rgba: Vec<u8>,
+    },
+    AttachmentOpenReady {
+        path: PathBuf,
+    },
+    AttachmentSaved {
+        filename: String,
     },
     Error {
         message: String,
@@ -206,6 +323,10 @@ impl StorageWorker {
         })
     }
 
+    pub fn sender(&self) -> Sender<WorkerCommand> {
+        self.tx.clone()
+    }
+
     pub fn send(&self, cmd: WorkerCommand) {
         if let Err(err) = self.tx.send(cmd) {
             error!("failed to enqueue worker command: {err}");
@@ -239,7 +360,7 @@ where
             let config = load_config(&paths.config_path).unwrap_or_default();
             seed_welcome_note_if_brand_new(repo)?;
             let snapshot =
-                build_snapshot(repo, CollectionFilter::AllNotes, config.sort_order, "", 0)?;
+                build_snapshot(repo, &CollectionFilter::AllNotes, config.sort_order, "", 0)?;
             let selected_note = match snapshot.notes.first() {
                 Some(first) => repo.get_note(first.id)?,
                 None => None,
@@ -258,7 +379,7 @@ where
             preferred_note_id,
             load_selected_note,
         } => {
-            let snapshot = build_snapshot(repo, filter, sort_order, &search_query, search_gen)?;
+            let snapshot = build_snapshot(repo, &filter, sort_order, &search_query, search_gen)?;
             let selection = if load_selected_note {
                 let target_id = preferred_note_id
                     .filter(|pid| snapshot.notes.iter().any(|n| n.id == *pid))
@@ -288,7 +409,7 @@ where
             search_gen,
         } => {
             let note = repo.create_note(folder_id, Some(Document::empty()))?;
-            let snapshot = build_snapshot(repo, filter, sort_order, &search_query, search_gen)?;
+            let snapshot = build_snapshot(repo, &filter, sort_order, &search_query, search_gen)?;
             on_event(WorkerEvent::NoteCreated { note, snapshot });
         }
         WorkerCommand::SaveNote {
@@ -301,7 +422,7 @@ where
             search_gen,
         } => {
             let saved = repo.save_note_document(id, &doc)?;
-            let snapshot = build_snapshot(repo, filter, sort_order, &search_query, search_gen)?;
+            let snapshot = build_snapshot(repo, &filter, sort_order, &search_query, search_gen)?;
             on_event(WorkerEvent::NoteSaved {
                 note: saved,
                 revision,
@@ -317,7 +438,7 @@ where
             search_gen,
         } => {
             repo.set_note_pinned(id, pinned)?;
-            let snapshot = build_snapshot(repo, filter, sort_order, &search_query, search_gen)?;
+            let snapshot = build_snapshot(repo, &filter, sort_order, &search_query, search_gen)?;
             let next_note = resolve_selected_after_mutation(repo, &snapshot.notes, Some(id))?;
             on_event(WorkerEvent::ViewRefreshed {
                 snapshot,
@@ -333,7 +454,7 @@ where
             search_gen,
         } => {
             repo.move_note_to_folder(id, folder_id)?;
-            let snapshot = build_snapshot(repo, filter, sort_order, &search_query, search_gen)?;
+            let snapshot = build_snapshot(repo, &filter, sort_order, &search_query, search_gen)?;
             let next_note = resolve_selected_after_mutation(repo, &snapshot.notes, Some(id))?;
             on_event(WorkerEvent::ViewRefreshed {
                 snapshot,
@@ -348,7 +469,7 @@ where
             search_gen,
         } => {
             repo.soft_delete_note(id)?;
-            let snapshot = build_snapshot(repo, filter, sort_order, &search_query, search_gen)?;
+            let snapshot = build_snapshot(repo, &filter, sort_order, &search_query, search_gen)?;
             let next_note = resolve_selected_after_mutation(repo, &snapshot.notes, None)?;
             on_event(WorkerEvent::ViewRefreshed {
                 snapshot,
@@ -363,7 +484,7 @@ where
             search_gen,
         } => {
             repo.restore_note(id)?;
-            let snapshot = build_snapshot(repo, filter, sort_order, &search_query, search_gen)?;
+            let snapshot = build_snapshot(repo, &filter, sort_order, &search_query, search_gen)?;
             let next_note = resolve_selected_after_mutation(repo, &snapshot.notes, None)?;
             on_event(WorkerEvent::ViewRefreshed {
                 snapshot,
@@ -378,7 +499,7 @@ where
             search_gen,
         } => {
             repo.permanently_delete_note(id)?;
-            let snapshot = build_snapshot(repo, filter, sort_order, &search_query, search_gen)?;
+            let snapshot = build_snapshot(repo, &filter, sort_order, &search_query, search_gen)?;
             let next_note = resolve_selected_after_mutation(repo, &snapshot.notes, None)?;
             on_event(WorkerEvent::ViewRefreshed {
                 snapshot,
@@ -392,7 +513,7 @@ where
             search_gen,
         } => {
             let _ = repo.empty_recently_deleted()?;
-            let snapshot = build_snapshot(repo, filter, sort_order, &search_query, search_gen)?;
+            let snapshot = build_snapshot(repo, &filter, sort_order, &search_query, search_gen)?;
             let next_note = resolve_selected_after_mutation(repo, &snapshot.notes, None)?;
             on_event(WorkerEvent::ViewRefreshed {
                 snapshot,
@@ -424,12 +545,183 @@ where
                 other => other,
             };
             let snapshot =
-                build_snapshot(repo, effective_filter, sort_order, &search_query, search_gen)?;
+                build_snapshot(repo, &effective_filter, sort_order, &search_query, search_gen)?;
             let selected_note = resolve_selected_after_mutation(repo, &snapshot.notes, None)?;
             on_event(WorkerEvent::FolderDeleted {
                 deleted_id: id,
                 snapshot,
                 selected_note,
+            });
+        }
+        WorkerCommand::CreateSmartFolder {
+            name,
+            rules,
+            sort_order,
+            search_query,
+            search_gen,
+        } => {
+            let created = repo.create_smart_folder(&name, &rules)?;
+            let next_filter = CollectionFilter::SmartFolder(created.id);
+            let snapshot =
+                build_snapshot(repo, &next_filter, sort_order, &search_query, search_gen)?;
+            let selected_note = resolve_selected_after_mutation(repo, &snapshot.notes, None)?;
+            on_event(WorkerEvent::SmartFolderSaved {
+                id: created.id,
+                snapshot,
+                selected_note,
+            });
+        }
+        WorkerCommand::UpdateSmartFolder {
+            id,
+            name,
+            rules,
+            sort_order,
+            search_query,
+            search_gen,
+        } => {
+            let updated = repo.update_smart_folder(id, &name, &rules)?;
+            let next_filter = CollectionFilter::SmartFolder(updated.id);
+            let snapshot =
+                build_snapshot(repo, &next_filter, sort_order, &search_query, search_gen)?;
+            let selected_note = resolve_selected_after_mutation(repo, &snapshot.notes, None)?;
+            on_event(WorkerEvent::SmartFolderSaved {
+                id: updated.id,
+                snapshot,
+                selected_note,
+            });
+        }
+        WorkerCommand::DeleteSmartFolder {
+            id,
+            active_filter,
+            sort_order,
+            search_query,
+            search_gen,
+        } => {
+            repo.delete_smart_folder(id)?;
+            let effective_filter = match active_filter {
+                CollectionFilter::SmartFolder(sfid) if sfid == id => CollectionFilter::AllNotes,
+                other => other,
+            };
+            let snapshot =
+                build_snapshot(repo, &effective_filter, sort_order, &search_query, search_gen)?;
+            let selected_note = resolve_selected_after_mutation(repo, &snapshot.notes, None)?;
+            on_event(WorkerEvent::SmartFolderDeleted {
+                deleted_id: id,
+                snapshot,
+                selected_note,
+            });
+        }
+        WorkerCommand::PreviewSmartFolderCount { rules, preview_gen } => {
+            let count = repo.preview_smart_folder_count(&rules)?;
+            on_event(WorkerEvent::SmartFolderPreviewCount { count, preview_gen });
+        }
+        WorkerCommand::LoadQuickSwitcherIndex => {
+            let notes =
+                repo.list_notes(&CollectionFilter::AllNotes, SortOrder::DateEdited, "")?;
+            let folders = repo.list_folder_tree()?;
+            let smart_folders = repo.list_smart_folders_with_counts()?;
+            let tags = repo.list_tags()?;
+            on_event(WorkerEvent::QuickSwitcherIndexLoaded {
+                notes,
+                folders,
+                smart_folders,
+                tags,
+            });
+        }
+        WorkerCommand::ImportAttachmentFiles { note_id, paths } => {
+            let mut imported = Vec::new();
+            let mut last_err: Option<String> = None;
+            for path in paths {
+                match repo.add_attachment_from_file(note_id, &path) {
+                    Ok((meta, preview)) => imported.push(to_loaded_attachment(meta, preview)),
+                    Err(err) => {
+                        error!("failed to import attachment {}: {err}", path.display());
+                        last_err = Some(err.to_string());
+                    }
+                }
+            }
+            if !imported.is_empty() {
+                on_event(WorkerEvent::AttachmentsImported {
+                    note_id,
+                    items: imported,
+                });
+            }
+            if let Some(msg) = last_err {
+                on_event(WorkerEvent::Error {
+                    message: format!("Attachment import error: {msg}"),
+                });
+            }
+        }
+        WorkerCommand::ImportClipboardImage {
+            note_id,
+            width,
+            height,
+            rgba,
+        } => {
+            let png_bytes = encode_rgba_to_png(width, height, rgba)?;
+            let filename = format!(
+                "pasted-image-{}.png",
+                chrono::Utc::now().format("%Y%m%d-%H%M%S")
+            );
+            let (meta, preview) =
+                repo.add_attachment_from_bytes(note_id, &filename, Some("image/png"), &png_bytes)?;
+            on_event(WorkerEvent::AttachmentsImported {
+                note_id,
+                items: vec![to_loaded_attachment(meta, preview)],
+            });
+        }
+        WorkerCommand::LoadNoteAttachments { note_id } => {
+            let rows = repo.load_note_attachment_previews(note_id)?;
+            let items = rows
+                .into_iter()
+                .map(|(meta, preview)| to_loaded_attachment(meta, preview))
+                .collect();
+            on_event(WorkerEvent::NoteAttachmentsLoaded { note_id, items });
+        }
+        WorkerCommand::LoadLightboxImage { attachment_id } => {
+            let Some(meta) = repo.get_attachment(attachment_id)? else {
+                return Err(StorageError::NotFound(format!("attachment {attachment_id}")));
+            };
+            if meta.is_encrypted {
+                return Err(StorageError::InvalidOperation(
+                    "cannot preview encrypted attachment".to_string(),
+                ));
+            }
+            let decoded = repo.blob_store().decode_full_image(&meta.sha256)?;
+            on_event(WorkerEvent::LightboxImageLoaded {
+                attachment_id,
+                filename: meta.filename,
+                byte_size: meta.byte_size,
+                width: decoded.width,
+                height: decoded.height,
+                rgba: decoded.rgba,
+            });
+        }
+        WorkerCommand::OpenAttachmentExternal { attachment_id } => {
+            let Some(meta) = repo.get_attachment(attachment_id)? else {
+                return Err(StorageError::NotFound(format!("attachment {attachment_id}")));
+            };
+            if meta.is_encrypted {
+                return Err(StorageError::InvalidOperation(
+                    "cannot open encrypted attachment externally".to_string(),
+                ));
+            }
+            let path = repo
+                .blob_store()
+                .prepare_external_open_copy(attachment_id, &meta.sha256, &meta.filename)?;
+            on_event(WorkerEvent::AttachmentOpenReady { path });
+        }
+        WorkerCommand::SaveAttachmentCopy {
+            attachment_id,
+            dest_path,
+        } => {
+            let Some(meta) = repo.get_attachment(attachment_id)? else {
+                return Err(StorageError::NotFound(format!("attachment {attachment_id}")));
+            };
+            repo.blob_store()
+                .export_blob_to_path(&meta.sha256, &dest_path)?;
+            on_event(WorkerEvent::AttachmentSaved {
+                filename: meta.filename,
             });
         }
         WorkerCommand::SaveConfig(cfg) => {
@@ -441,19 +733,44 @@ where
     Ok(())
 }
 
+fn to_loaded_attachment(
+    meta: folio_core::AttachmentMeta,
+    preview: Option<folio_storage::DecodedImageRgba>,
+) -> LoadedAttachment {
+    let is_image = is_image_mime(&meta.mime_type);
+    LoadedAttachment {
+        id: meta.id,
+        filename: meta.filename,
+        mime_type: meta.mime_type,
+        byte_size: meta.byte_size,
+        width: meta.width,
+        height: meta.height,
+        is_image,
+        preview: preview.map(|p| AttachmentPreviewPayload {
+            width: p.width,
+            height: p.height,
+            rgba: p.rgba,
+        }),
+    }
+}
+
 fn build_snapshot(
     repo: &NoteRepository,
-    filter: CollectionFilter,
+    filter: &CollectionFilter,
     sort_order: SortOrder,
     search_query: &str,
     search_gen: u64,
 ) -> Result<ViewSnapshot, StorageError> {
     let counts = repo.sidebar_counts()?;
     let folders = repo.list_folder_tree()?;
+    let smart_folders = repo.list_smart_folders_with_counts()?;
+    let tags = repo.list_tags()?;
     let notes = repo.list_notes(filter, sort_order, search_query)?;
     Ok(ViewSnapshot {
         counts,
         folders,
+        smart_folders,
+        tags,
         notes,
         search_gen,
     })
@@ -547,7 +864,7 @@ mod tests {
         // Reopen repository directly to verify atomic persistence & Turkish FTS5 search.
         let repo = NoteRepository::open(paths).unwrap();
         let hits = repo
-            .list_notes(CollectionFilter::AllNotes, SortOrder::DateEdited, "isik")
+            .list_notes(&CollectionFilter::AllNotes, SortOrder::DateEdited, "isik")
             .unwrap();
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].id, created_id);

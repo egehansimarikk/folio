@@ -8,7 +8,7 @@ const MAX_SEARCH_TOKENS: usize = 32;
 
 /// Returns true if `ch` is a Unicode combining diacritical mark that should be stripped
 /// when folding text for accent-insensitive full-text search.
-fn is_combining_mark(ch: char) -> bool {
+pub(crate) fn is_combining_mark(ch: char) -> bool {
     matches!(
         ch,
         '\u{0300}'..='\u{036F}'

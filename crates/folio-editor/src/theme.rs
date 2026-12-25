@@ -53,6 +53,13 @@ pub struct EditorPalette {
     pub table_header_bg: Rgba,
     pub table_active_cell_bg: Rgba,
     pub table_resize_bar: Rgba,
+    pub tag_bg: Rgba,
+    pub tag_border: Rgba,
+    pub tag_text: Rgba,
+    pub attachment_card_bg: Rgba,
+    pub attachment_card_border: Rgba,
+    pub attachment_badge_bg: Rgba,
+    pub attachment_selected_border: Rgba,
 }
 
 impl EditorPalette {
@@ -81,6 +88,13 @@ impl EditorPalette {
             table_header_bg: Rgba::rgb(0xf7, 0xf6, 0xf2),
             table_active_cell_bg: Rgba::from_rgba(0xd4, 0x96, 0x00, 0x14),
             table_resize_bar: Rgba::rgb(0xd4, 0x96, 0x00),
+            tag_bg: Rgba::from_rgba(0xd4, 0x93, 0x00, 0x1a),
+            tag_border: Rgba::from_rgba(0xd4, 0x93, 0x00, 0x42),
+            tag_text: Rgba::rgb(0x9e, 0x6b, 0x00),
+            attachment_card_bg: Rgba::rgb(0xf7, 0xf6, 0xf2),
+            attachment_card_border: Rgba::rgb(0xe2, 0xe0, 0xd8),
+            attachment_badge_bg: Rgba::from_rgba(0xd4, 0x93, 0x00, 0x1f),
+            attachment_selected_border: Rgba::rgb(0xd4, 0x93, 0x00),
         }
     }
 
@@ -109,6 +123,13 @@ impl EditorPalette {
             table_header_bg: Rgba::rgb(0x23, 0x23, 0x28),
             table_active_cell_bg: Rgba::from_rgba(0xf5, 0xc2, 0x11, 0x18),
             table_resize_bar: Rgba::rgb(0xf5, 0xc2, 0x11),
+            tag_bg: Rgba::from_rgba(0xf5, 0xc2, 0x11, 0x24),
+            tag_border: Rgba::from_rgba(0xf5, 0xc2, 0x11, 0x4c),
+            tag_text: Rgba::rgb(0xf5, 0xc9, 0x3d),
+            attachment_card_bg: Rgba::rgb(0x24, 0x24, 0x2a),
+            attachment_card_border: Rgba::rgb(0x36, 0x36, 0x40),
+            attachment_badge_bg: Rgba::from_rgba(0xf5, 0xc2, 0x11, 0x26),
+            attachment_selected_border: Rgba::rgb(0xf5, 0xc2, 0x11),
         }
     }
 

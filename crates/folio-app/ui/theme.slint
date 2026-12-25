@@ -159,3 +159,35 @@ export struct FormattingState {
     has-link: bool,
     link-url: string,
 }
+
+export struct TagRow {
+    name-norm: string,
+    display-name: string,
+    note-count: int,
+    selected: bool,
+}
+
+export struct TagChipLine {
+    items: [TagRow],
+}
+
+export struct SmartFolderRow {
+    id: string,
+    name: string,
+    note-count: int,
+    selected: bool,
+}
+
+export struct FolderOptionRow {
+    id: string,
+    name: string,
+}
+
+export struct QuickSwitcherRow {
+    id: string,
+    kind: string,
+    title: string,
+    subtitle: string,
+    badge: string,
+    selected: bool,
+}

@@ -267,7 +267,9 @@ pub fn render_viewport(
                     }
                 }
             }
-            BlockVisualKind::Paragraph(_) | BlockVisualKind::Table { .. } => {}
+            BlockVisualKind::Paragraph(_)
+            | BlockVisualKind::Table { .. }
+            | BlockVisualKind::Attachment { .. } => {}
         }
     }
 
@@ -292,6 +294,20 @@ pub fn render_viewport(
                         scale,
                         palette.code_bg,
                     );
+                }
+            }
+            if dec.is_tag {
+                highlight_rects.clear();
+                layout.range_rects_in_block(b_idx, dec.start, dec.end, &mut highlight_rects);
+                for rect in &highlight_rects {
+                    let pill = RectF {
+                        x: rect.x - 2.5,
+                        y: rect.y - scroll_y + 1.5,
+                        width: rect.width + 5.0,
+                        height: (rect.height - 3.0).max(4.0),
+                    };
+                    fill_rounded_rect(&mut pixmap, pill, 5.5, scale, palette.tag_bg);
+                    stroke_rounded_rect(&mut pixmap, pill, 5.5, 0.75, scale, palette.tag_border);
                 }
             }
             if let Some(hl) = dec.highlight {
@@ -405,6 +421,36 @@ pub fn render_viewport(
     // 6. Visible text glyphs (HiDPI swash rasterization) & isolated resizable tables.
     for b_idx in visible.clone() {
         if matches!(layout.blocks[b_idx].visual_kind, BlockVisualKind::Divider) {
+            continue;
+        }
+        if layout.blocks[b_idx].attachment_layout.is_some() {
+            let att_y_doc = layout.blocks[b_idx].text_y;
+            let (sel_start, sel_end) = selection.ordered();
+            let in_selection = !selection.is_collapsed()
+                && b_idx >= sel_start.block
+                && b_idx <= sel_end.block;
+            let selected = (selection.head.block == b_idx && active_cell.is_none() && !read_only)
+                || in_selection;
+            let DocumentLayout {
+                font_system,
+                swash_cache,
+                blocks,
+                ..
+            } = layout;
+            if let Some(att) = blocks[b_idx].attachment_layout.as_deref() {
+                crate::attachments::render_attachment_block(
+                    att,
+                    column_x,
+                    att_y_doc,
+                    scroll_y,
+                    scale,
+                    palette,
+                    selected,
+                    font_system,
+                    swash_cache,
+                    &mut pixmap,
+                );
+            }
             continue;
         }
         if layout.blocks[b_idx].table_layout.is_some() {
@@ -524,8 +570,13 @@ pub fn render_viewport(
         }
     }
 
-    // 8. Crisp Apple-Notes gold blinking caret.
-    if show_caret && !read_only {
+    // 8. Crisp Apple-Notes gold blinking caret (suppressed on selected attachments, which highlight border).
+    let on_attachment = active_cell.is_none()
+        && layout
+            .blocks
+            .get(selection.head.block)
+            .is_some_and(|b| b.attachment_layout.is_some());
+    if show_caret && !read_only && !on_attachment {
         let caret = layout.caret_rect_for_cell(selection.head, active_cell);
         let caret_y = caret.y - scroll_y;
         if caret_y + caret.height >= 0.0 && caret_y <= viewport_height {
@@ -791,7 +842,7 @@ pub(crate) fn fill_rect(pixmap: &mut Pixmap, rect: RectF, scale: f32, color: Rgb
     pixmap.fill_rect(skia_rect, &paint, Transform::identity(), None);
 }
 
-fn rounded_rect_path(rect: RectF, radius: f32, scale: f32) -> Option<tiny_skia::Path> {
+pub(crate) fn rounded_rect_path(rect: RectF, radius: f32, scale: f32) -> Option<tiny_skia::Path> {
     let left = rect.x * scale;
     let top = rect.y * scale;
     let width = (rect.width * scale).max(1.0);

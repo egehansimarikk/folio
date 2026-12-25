@@ -1,4 +1,8 @@
+mod attachments_ui;
 mod clipboard;
+mod file_dialog;
+mod quick_switcher;
+mod smart_folder_ui;
 mod state;
 mod worker;
 
@@ -72,14 +76,34 @@ fn bind_csd_window_controls(ui: &MainWindow, controller: &Rc<RefCell<AppControll
     }
     {
         let ui_weak = ui.as_weak();
+        let ctrl = Rc::clone(controller);
         ui.window().on_winit_window_event(move |winit_win, event| {
-            if matches!(event, WindowEvent::Resized(_))
-                && let Some(win) = ui_weak.upgrade()
-            {
-                let maximized = winit_win.is_maximized();
-                if win.get_window_maximized() != maximized {
-                    win.set_window_maximized(maximized);
+            match event {
+                WindowEvent::Resized(_) => {
+                    if let Some(win) = ui_weak.upgrade() {
+                        let maximized = winit_win.is_maximized();
+                        if win.get_window_maximized() != maximized {
+                            win.set_window_maximized(maximized);
+                        }
+                    }
                 }
+                WindowEvent::HoveredFile(_) => {
+                    if let Some(win) = ui_weak.upgrade() {
+                        win.set_file_drop_hovering(true);
+                    }
+                }
+                WindowEvent::HoveredFileCancelled => {
+                    if let Some(win) = ui_weak.upgrade() {
+                        win.set_file_drop_hovering(false);
+                    }
+                }
+                WindowEvent::DroppedFile(path) => {
+                    if let Some(win) = ui_weak.upgrade() {
+                        win.set_file_drop_hovering(false);
+                    }
+                    AppController::import_dropped_files(&ctrl, vec![path.clone()]);
+                }
+                _ => {}
             }
             EventResult::Propagate
         });
@@ -213,9 +237,12 @@ mod ui_interaction_tests {
         }
         {
             let h = Rc::clone(&key_hits);
-            ui.on_canvas_key_pressed(move |_, _, _, _, _| {
+            ui.on_canvas_key_pressed(move |text, ctrl, _, _, _| {
+                if text.starts_with(char::from(slint::platform::Key::Escape)) {
+                    return false;
+                }
                 h.set(h.get() + 1);
-                true
+                !ctrl
             });
         }
         {
@@ -310,6 +337,100 @@ mod ui_interaction_tests {
         sw.dispatch_event(WindowEvent::KeyReleased { text: "h".into() });
         assert_eq!(ui.get_link_dialog_url().as_str(), "h");
         ui.set_link_popover_open(false);
+        ui.invoke_focus_editor_canvas();
+
+        // 5. Phase 3 overlays: Quick Switcher (Ctrl+P), Smart Folder dialog, and Lightbox Esc.
+        let qs_opened = Rc::new(Cell::new(false));
+        let qs_closed = Rc::new(Cell::new(false));
+        let lb_closed = Rc::new(Cell::new(false));
+        {
+            let f = Rc::clone(&qs_opened);
+            let w = ui.as_weak();
+            ui.on_open_quick_switcher(move || {
+                f.set(true);
+                if let Some(win) = w.upgrade() {
+                    win.set_quick_switcher_open(true);
+                    win.invoke_focus_quick_switcher_input();
+                }
+            });
+        }
+        {
+            let f = Rc::clone(&qs_closed);
+            let w = ui.as_weak();
+            ui.on_close_quick_switcher(move || {
+                f.set(true);
+                if let Some(win) = w.upgrade() {
+                    win.set_quick_switcher_open(false);
+                }
+            });
+        }
+        {
+            let f = Rc::clone(&lb_closed);
+            let w = ui.as_weak();
+            ui.on_close_lightbox(move || {
+                f.set(true);
+                if let Some(win) = w.upgrade() {
+                    win.set_lightbox_open(false);
+                }
+            });
+        }
+
+        // Ctrl+P opens Quick Switcher and accepts typing on frame 0; Esc dismisses it.
+        sw.dispatch_event(WindowEvent::KeyPressed {
+            text: slint::platform::Key::Control.into(),
+        });
+        sw.dispatch_event(WindowEvent::KeyPressed { text: "p".into() });
+        sw.dispatch_event(WindowEvent::KeyReleased { text: "p".into() });
+        sw.dispatch_event(WindowEvent::KeyReleased {
+            text: slint::platform::Key::Control.into(),
+        });
+        assert!(qs_opened.get(), "Ctrl+P must open Quick Switcher");
+        sw.dispatch_event(WindowEvent::KeyPressed { text: "i".into() });
+        sw.dispatch_event(WindowEvent::KeyReleased { text: "i".into() });
+        assert_eq!(ui.get_quick_switcher_query().as_str(), "i");
+        sw.dispatch_event(WindowEvent::KeyPressed {
+            text: slint::platform::Key::Escape.into(),
+        });
+        sw.dispatch_event(WindowEvent::KeyReleased {
+            text: slint::platform::Key::Escape.into(),
+        });
+        assert!(qs_closed.get(), "Esc must dismiss Quick Switcher");
+
+        // Smart Folder dialog accepts typing on frame 0; Esc dismisses it.
+        let sf_closed = Rc::new(Cell::new(false));
+        {
+            let f = Rc::clone(&sf_closed);
+            let w = ui.as_weak();
+            ui.on_cancel_smart_folder_dialog(move || {
+                f.set(true);
+                if let Some(win) = w.upgrade() {
+                    win.set_smart_folder_dialog_open(false);
+                }
+            });
+        }
+        ui.set_smart_folder_dialog_open(true);
+        ui.invoke_focus_smart_folder_dialog_input();
+        sw.dispatch_event(WindowEvent::KeyPressed { text: "s".into() });
+        sw.dispatch_event(WindowEvent::KeyReleased { text: "s".into() });
+        assert_eq!(ui.get_smart_folder_dialog_name().as_str(), "s");
+        sw.dispatch_event(WindowEvent::KeyPressed {
+            text: slint::platform::Key::Escape.into(),
+        });
+        sw.dispatch_event(WindowEvent::KeyReleased {
+            text: slint::platform::Key::Escape.into(),
+        });
+        assert!(sf_closed.get(), "Esc must dismiss Smart Folder dialog");
+
+        // Lightbox closes on Esc.
+        ui.set_lightbox_open(true);
+        ui.invoke_focus_lightbox();
+        sw.dispatch_event(WindowEvent::KeyPressed {
+            text: slint::platform::Key::Escape.into(),
+        });
+        sw.dispatch_event(WindowEvent::KeyReleased {
+            text: slint::platform::Key::Escape.into(),
+        });
+        assert!(lb_closed.get(), "Esc must dismiss Lightbox");
     }
 }
 

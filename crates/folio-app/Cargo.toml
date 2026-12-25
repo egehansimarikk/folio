@@ -15,6 +15,7 @@ crossbeam-channel.workspace = true
 folio-core = { path = "../folio-core" }
 folio-editor = { path = "../folio-editor" }
 folio-storage = { path = "../folio-storage" }
+rfd.workspace = true
 slint.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true

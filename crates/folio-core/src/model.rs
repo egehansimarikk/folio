@@ -161,13 +161,23 @@ impl SortOrder {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum CollectionFilter {
     #[default]
     AllNotes,
     Pinned,
     RecentlyDeleted,
     Folder(FolderId),
+    SmartFolder(crate::smart_folder::SmartFolderId),
+    Tag(String),
+}
+
+/// Active tag projection with non-deleted unlocked note count.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TagInfo {
+    pub name_norm: String,
+    pub display_name: String,
+    pub note_count: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

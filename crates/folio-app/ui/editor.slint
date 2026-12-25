@@ -18,11 +18,13 @@ import {
     CloseIcon,
     ChevronUpIcon,
     ChevronDownIcon,
+    PaperclipIcon,
     CapsuleButton,
     GlassCapsule,
     IconButton,
     IconSlot,
 } from "icons.slint";
+import { DropZoneOverlay } from "attachments_overlay.slint";
 
 export component EditorPane inherits Rectangle {
     in property <bool> has-note: false;
@@ -32,6 +34,8 @@ export component EditorPane inherits Rectangle {
     in property <bool> shift-held: false;
     in property <bool> ctrl-held: false;
     in property <bool> over-table-divider: false;
+    in property <bool> over-interactive: false;
+    in property <bool> file-drop-hovering: false;
     in property <FormattingState> fmt;
 
     // Popover & Find bar visual state
@@ -69,6 +73,7 @@ export component EditorPane inherits Rectangle {
     callback toggle-list-popover();
     callback table-button-clicked();
     callback toggle-blocks-popover();
+    callback pick-attachments();
     callback toggle-find-bar();
 
     // Floating Secondary Capsule callbacks
@@ -96,6 +101,7 @@ export component EditorPane inherits Rectangle {
     callback canvas-resized(length, length);
     callback canvas-focus-changed(bool);
     callback canvas-pointer-down(length, length, bool, bool);
+    callback canvas-secondary-click(length, length);
     callback canvas-pointer-hover(length, length);
     callback canvas-pointer-move(length, length);
     callback canvas-pointer-up();
@@ -226,6 +232,21 @@ export component EditorPane inherits Rectangle {
                                     icon-color: (root.blocks-popover-open || root.fmt.is-code-block || root.fmt.is-blockquote)
                                         ? Theme.accent
                                         : Theme.text-secondary;
+                                }
+                            }
+                        }
+
+                        // Attach Files (Paperclip)
+                        VerticalLayout {
+                            alignment: center;
+                            CapsuleButton {
+                                btn-width: 32px;
+                                btn-height: 28px;
+                                clicked => { root.pick-attachments(); }
+
+                                PaperclipIcon {
+                                    size: 15px;
+                                    icon-color: Theme.text-secondary;
                                 }
                             }
                         }
@@ -954,7 +975,7 @@ export component EditorPane inherits Rectangle {
                                 y: 0px;
                                 width: parent.width - 12px;
                                 height: parent.height;
-                                mouse-cursor: root.over-table-divider ? col-resize : text;
+                                mouse-cursor: root.over-table-divider ? col-resize : (root.over-interactive ? pointer : text);
 
                                 pointer-event(ev) => {
                                     if ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left {
@@ -965,6 +986,9 @@ export component EditorPane inherits Rectangle {
                                             root.shift-held,
                                             root.ctrl-held,
                                         );
+                                    } else if ev.kind == PointerEventKind.down && ev.button == PointerEventButton.right {
+                                        canvas-focus.focus();
+                                        root.canvas-secondary-click(self.mouse-x, self.mouse-y);
                                     } else if ev.kind == PointerEventKind.up || ev.kind == PointerEventKind.cancel {
                                         root.canvas-pointer-up();
                                     } else if ev.kind == PointerEventKind.move {
@@ -1358,6 +1382,12 @@ export component EditorPane inherits Rectangle {
                                     animate color { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
                                 }
                             }
+                        }
+
+                        DropZoneOverlay {
+                            open: root.file-drop-hovering && root.has-note && !root.is-deleted;
+                            width: parent.width;
+                            height: parent.height;
                         }
                     }
                 }

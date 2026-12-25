@@ -1,12 +1,16 @@
-import { Theme, FolderRow } from "theme.slint";
+import { Theme, FolderRow, TagRow, TagChipLine, SmartFolderRow } from "theme.slint";
 import {
     SidebarIcon,
     AllNotesIcon,
     PinIcon,
     TrashIcon,
     FolderIcon,
+    SmartFolderIcon,
+    HashIcon,
     PlusIcon,
     EditIcon,
+    ChevronDownIcon,
+    ChevronRightIcon,
     IconButton,
     IconSlot,
     TrafficLights,
@@ -73,21 +77,144 @@ component NavItem inherits Rectangle {
     }
 }
 
+component SectionToggleHeader inherits Rectangle {
+    in property <string> label;
+    in property <bool> expanded: true;
+    in property <bool> show-add: false;
+    in property <bool> show-clear: false;
+
+    callback toggled();
+    callback add-clicked();
+    callback clear-clicked();
+
+    height: 24px;
+    background: transparent;
+
+    HorizontalLayout {
+        padding-left: 4px;
+        padding-right: 3px;
+        spacing: 2px;
+        alignment: space-between;
+
+        Rectangle {
+            horizontal-stretch: 1;
+            border-radius: 6px;
+            background: hdr-ta.has-hover ? Theme.bg-hover : transparent;
+
+            hdr-ta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.toggled(); }
+            }
+
+            HorizontalLayout {
+                padding-left: 4px;
+                padding-right: 6px;
+                spacing: 4px;
+                alignment: start;
+
+                VerticalLayout {
+                    alignment: center;
+                    if root.expanded: ChevronDownIcon {
+                        size: 11px;
+                        icon-color: Theme.text-tertiary;
+                    }
+                    if !root.expanded: ChevronRightIcon {
+                        size: 11px;
+                        icon-color: Theme.text-tertiary;
+                    }
+                }
+
+                Text {
+                    text: root.label;
+                    color: Theme.text-tertiary;
+                    font-size: 10.5px;
+                    font-weight: 700;
+                    letter-spacing: 0.75px;
+                    vertical-alignment: center;
+
+                    animate color { duration: 200ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+                }
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 2px;
+            alignment: end;
+
+            if root.show-clear: VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    height: 18px;
+                    border-radius: 9px;
+                    background: clr-ta.has-hover ? Theme.bg-capsule-active : Theme.bg-input;
+                    border-width: 1px;
+                    border-color: Theme.border-subtle;
+
+                    clr-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.clear-clicked(); }
+                    }
+
+                    HorizontalLayout {
+                        padding-left: 7px;
+                        padding-right: 7px;
+                        alignment: center;
+                        Text {
+                            text: "Clear";
+                            color: Theme.accent;
+                            font-size: 10px;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+            }
+
+            if root.show-add: VerticalLayout {
+                alignment: center;
+                IconButton {
+                    btn-size: 22px;
+                    corner-radius: 11px;
+                    clicked => { root.add-clicked(); }
+
+                    PlusIcon {
+                        size: 13.5px;
+                        icon-color: Theme.text-secondary;
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// Floating macOS 27 Liquid Glass inset sidebar sheet.
 /// Follows concentric corner math: inner_radius (14px) = window_radius (24px) - inset (10px).
 export component Sidebar inherits Rectangle {
     in property <bool> collapsed: false;
-    in property <string> active-nav: "all"; // "all" | "pinned" | "deleted" | "folder"
+    in property <string> active-nav: "all"; // "all" | "pinned" | "deleted" | "folder" | "tag" | "smart"
     in property <int> all-count: 0;
     in property <int> pinned-count: 0;
     in property <int> deleted-count: 0;
     in property <[FolderRow]> folders: [];
+    in property <[SmartFolderRow]> smart-folders: [];
+    in property <[TagChipLine]> tag-chip-lines: [];
+    in property <string> active-tag-label: "";
+
+    private property <bool> smart-folders-expanded: true;
+    private property <bool> folders-expanded: true;
+    private property <bool> tags-expanded: true;
 
     callback toggle-sidebar();
     callback select-all();
     callback select-pinned();
     callback select-deleted();
+    callback select-smart-folder(string);
+    callback request-new-smart-folder();
+    callback request-edit-smart-folder(string);
+    callback request-delete-smart-folder(string, string);
     callback select-folder(string);
+    callback select-tag(string);
+    callback clear-tag-filter();
     callback request-new-folder(string);
     callback request-rename-folder(string, string);
     callback request-delete-folder(string, string);
@@ -195,7 +322,7 @@ export component Sidebar inherits Rectangle {
 
                 Rectangle { height: 4px; }
 
-                // Built-in Apple Notes collections
+                // Built-in Apple Notes collections (fixed at top so Pinned stays anchored at y ~ 95px)
                 NavItem {
                     label: "All Notes";
                     count: root.all-count;
@@ -233,170 +360,352 @@ export component Sidebar inherits Rectangle {
                     }
                 }
 
-                // Section rhythm + FOLDERS header
-                Rectangle { height: 14px; }
+                Rectangle { height: 8px; }
 
-                HorizontalLayout {
-                    height: 24px;
-                    padding-left: 9px;
-                    padding-right: 3px;
-                    alignment: space-between;
-
-                    Text {
-                        text: "FOLDERS";
-                        color: Theme.text-tertiary;
-                        font-size: 10.5px;
-                        font-weight: 700;
-                        letter-spacing: 0.75px;
-                        vertical-alignment: center;
-
-                        animate color { duration: 200ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
-                    }
-
-                    VerticalLayout {
-                        alignment: center;
-                        IconButton {
-                            btn-size: 22px;
-                            corner-radius: 11px;
-                            clicked => { root.request-new-folder(""); }
-
-                            PlusIcon {
-                                size: 13.5px;
-                                icon-color: Theme.text-secondary;
-                            }
-                        }
-                    }
-                }
-
-                // Clean empty-folders hint text (softer, minimal)
-                if root.folders.length == 0: Rectangle {
-                    vertical-stretch: 1;
-                    VerticalLayout {
-                        padding-left: 9px;
-                        padding-right: 10px;
-                        padding-top: 6px;
-                        alignment: start;
-
-                        Text {
-                            text: "Organize notes with folders and nested subfolders.";
-                            color: Theme.text-tertiary;
-                            opacity: 0.76;
-                            font-size: 11.5px;
-                            wrap: word-wrap;
-
-                            animate color { duration: 200ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
-                        }
-                    }
-                }
-
-                // Nested folders list with overlay pill scrollbar (zero dead gutter)
-                if root.folders.length > 0: folder-scroll-box := Rectangle {
+                // Unified scrollable container for Smart Folders, Folders, and Tags
+                scroll-box := Rectangle {
                     vertical-stretch: 1;
                     clip: true;
                     background: transparent;
 
-                    folder-flick := Flickable {
+                    sidebar-flick := Flickable {
                         width: parent.width;
                         height: parent.height;
                         content-width: parent.width;
-                        content-height: folder-col.preferred-height;
+                        content-height: sidebar-col.preferred-height;
 
-                        folder-col := VerticalLayout {
+                        sidebar-col := VerticalLayout {
                             width: parent.width;
                             spacing: 2px;
                             padding-top: 2px;
-                            padding-bottom: 6px;
+                            padding-bottom: 10px;
                             alignment: start;
 
-                            for folder in root.folders: folder-row := Rectangle {
-                                height: 30px;
-                                border-radius: Theme.radius-nav;
-                                background: row-ta.pressed ? Theme.bg-selected-nav
-                                          : folder.selected ? Theme.bg-selected-nav
-                                          : row-ta.has-hover ? Theme.bg-hover
-                                          : transparent;
-                                transform-scale: row-ta.pressed ? 0.985 : 1.0;
+                            // SMART FOLDERS collapsible section
+                            SectionToggleHeader {
+                                label: "SMART FOLDERS";
+                                expanded: root.smart-folders-expanded;
+                                show-add: true;
+                                toggled => { root.smart-folders-expanded = !root.smart-folders-expanded; }
+                                add-clicked => { root.request-new-smart-folder(); }
+                            }
 
-                                animate background { duration: 180ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
-                                animate transform-scale { duration: 120ms; easing: ease-out; }
+                            if root.smart-folders-expanded && root.smart-folders.length == 0: VerticalLayout {
+                                padding-left: 9px;
+                                padding-right: 10px;
+                                padding-top: 2px;
+                                padding-bottom: 6px;
 
-                                row-ta := TouchArea {
-                                    mouse-cursor: pointer;
-                                    clicked => { root.select-folder(folder.id); }
+                                Text {
+                                    text: "Save dynamic filters by tags, checklists, attachments, or date.";
+                                    color: Theme.text-tertiary;
+                                    opacity: 0.72;
+                                    font-size: 11px;
+                                    wrap: word-wrap;
                                 }
+                            }
 
-                                HorizontalLayout {
-                                    padding-left: 9px + (folder.depth * 14px);
-                                    padding-right: 6px;
-                                    spacing: 8px;
-                                    alignment: stretch;
+                            if root.smart-folders-expanded && root.smart-folders.length > 0: VerticalLayout {
+                                spacing: 2px;
+                                padding-top: 2px;
+                                padding-bottom: 6px;
 
-                                    VerticalLayout {
-                                        alignment: center;
-                                        IconSlot {
-                                            slot-width: 16px;
-                                            slot-height: 16px;
-                                            FolderIcon {
-                                                size: 15px;
-                                                icon-color: folder.selected ? Theme.accent : Theme.text-secondary;
-                                            }
-                                        }
+                                for sf in root.smart-folders: sf-row := Rectangle {
+                                    height: 30px;
+                                    border-radius: Theme.radius-nav;
+                                    background: sf-ta.pressed ? Theme.bg-selected-nav
+                                              : sf.selected ? Theme.bg-selected-nav
+                                              : sf-ta.has-hover ? Theme.bg-hover
+                                              : transparent;
+                                    transform-scale: sf-ta.pressed ? 0.985 : 1.0;
+
+                                    animate background { duration: 160ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+                                    animate transform-scale { duration: 120ms; easing: ease-out; }
+
+                                    sf-ta := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => { root.select-smart-folder(sf.id); }
                                     }
 
-                                    Text {
-                                        text: folder.name;
-                                        color: Theme.text-primary;
-                                        font-size: 13px;
-                                        font-weight: folder.selected ? 600 : 400;
-                                        vertical-alignment: center;
-                                        overflow: elide;
-                                        horizontal-stretch: 1;
-
-                                        animate color { duration: 200ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
-                                    }
-
-                                    if !(row-ta.has-hover || folder.selected): Text {
-                                        text: folder.note-count;
-                                        color: Theme.text-tertiary;
-                                        font-size: 11.5px;
-                                        font-weight: 500;
-                                        vertical-alignment: center;
-
-                                        animate color { duration: 200ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
-                                    }
-
-                                    if row-ta.has-hover || folder.selected: HorizontalLayout {
-                                        spacing: 2px;
-                                        alignment: end;
+                                    HorizontalLayout {
+                                        padding-left: 9px;
+                                        padding-right: 6px;
+                                        spacing: 7px;
+                                        alignment: stretch;
 
                                         VerticalLayout {
                                             alignment: center;
-                                            IconButton {
-                                                btn-size: 22px;
-                                                corner-radius: 6px;
-                                                clicked => { root.request-new-folder(folder.id); }
-                                                PlusIcon { size: 12px; icon-color: Theme.text-secondary; }
+                                            IconSlot {
+                                                slot-width: 15px;
+                                                slot-height: 15px;
+                                                SmartFolderIcon {
+                                                    size: 14.5px;
+                                                    icon-color: sf.selected ? Theme.accent : Theme.text-secondary;
+                                                }
                                             }
                                         }
 
-                                        VerticalLayout {
-                                            alignment: center;
-                                            IconButton {
-                                                btn-size: 22px;
-                                                corner-radius: 6px;
-                                                clicked => { root.request-rename-folder(folder.id, folder.name); }
-                                                EditIcon { size: 12px; icon-color: Theme.text-secondary; }
+                                        Text {
+                                            text: sf.name;
+                                            color: Theme.text-primary;
+                                            font-size: 12.5px;
+                                            font-weight: sf.selected ? 600 : 400;
+                                            vertical-alignment: center;
+                                            overflow: elide;
+                                            horizontal-stretch: 1;
+                                        }
+
+                                        if sf-ta.has-hover: HorizontalLayout {
+                                            spacing: 1px;
+                                            alignment: end;
+                                            VerticalLayout {
+                                                alignment: center;
+                                                IconButton {
+                                                    btn-size: 20px;
+                                                    corner-radius: 6px;
+                                                    clicked => { root.request-edit-smart-folder(sf.id); }
+                                                    EditIcon { size: 11.5px; icon-color: Theme.text-secondary; }
+                                                }
+                                            }
+                                            VerticalLayout {
+                                                alignment: center;
+                                                IconButton {
+                                                    btn-size: 20px;
+                                                    corner-radius: 6px;
+                                                    danger: true;
+                                                    clicked => { root.request-delete-smart-folder(sf.id, sf.name); }
+                                                    TrashIcon { size: 11.5px; icon-color: Theme.text-secondary; }
+                                                }
                                             }
                                         }
 
+                                        if !sf-ta.has-hover: Text {
+                                            text: sf.note-count;
+                                            color: sf.selected ? Theme.text-secondary : Theme.text-tertiary;
+                                            font-size: 11.5px;
+                                            font-weight: 500;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                }
+                            }
+
+                            Rectangle { height: 4px; }
+
+                            // FOLDERS collapsible section
+                            SectionToggleHeader {
+                                label: "FOLDERS";
+                                expanded: root.folders-expanded;
+                                show-add: true;
+                                toggled => { root.folders-expanded = !root.folders-expanded; }
+                                add-clicked => { root.request-new-folder(""); }
+                            }
+
+                            if root.folders-expanded && root.folders.length == 0: VerticalLayout {
+                                padding-left: 9px;
+                                padding-right: 10px;
+                                padding-top: 4px;
+                                padding-bottom: 6px;
+
+                                Text {
+                                    text: "Organize notes with folders and nested subfolders.";
+                                    color: Theme.text-tertiary;
+                                    opacity: 0.76;
+                                    font-size: 11.5px;
+                                    wrap: word-wrap;
+
+                                    animate color { duration: 200ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+                                }
+                            }
+
+                            if root.folders-expanded && root.folders.length > 0: VerticalLayout {
+                                spacing: 2px;
+                                padding-top: 2px;
+                                padding-bottom: 6px;
+
+                                for folder in root.folders: folder-row := Rectangle {
+                                    height: 30px;
+                                    border-radius: Theme.radius-nav;
+                                    background: row-ta.pressed ? Theme.bg-selected-nav
+                                              : folder.selected ? Theme.bg-selected-nav
+                                              : row-ta.has-hover ? Theme.bg-hover
+                                              : transparent;
+                                    transform-scale: row-ta.pressed ? 0.985 : 1.0;
+
+                                    animate background { duration: 180ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+                                    animate transform-scale { duration: 120ms; easing: ease-out; }
+
+                                    row-ta := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => { root.select-folder(folder.id); }
+                                    }
+
+                                    HorizontalLayout {
+                                        padding-left: 9px + (folder.depth * 14px);
+                                        padding-right: 6px;
+                                        spacing: 8px;
+                                        alignment: stretch;
+
                                         VerticalLayout {
                                             alignment: center;
-                                            IconButton {
-                                                btn-size: 22px;
-                                                corner-radius: 6px;
-                                                danger: true;
-                                                clicked => { root.request-delete-folder(folder.id, folder.name); }
-                                                TrashIcon { size: 12px; icon-color: Theme.danger; }
+                                            IconSlot {
+                                                slot-width: 16px;
+                                                slot-height: 16px;
+                                                FolderIcon {
+                                                    size: 15px;
+                                                    icon-color: folder.selected ? Theme.accent : Theme.text-secondary;
+                                                }
+                                            }
+                                        }
+
+                                        Text {
+                                            text: folder.name;
+                                            color: Theme.text-primary;
+                                            font-size: 13px;
+                                            font-weight: folder.selected ? 600 : 400;
+                                            vertical-alignment: center;
+                                            overflow: elide;
+                                            horizontal-stretch: 1;
+
+                                            animate color { duration: 200ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+                                        }
+
+                                        if !(row-ta.has-hover || folder.selected): Text {
+                                            text: folder.note-count;
+                                            color: Theme.text-tertiary;
+                                            font-size: 11.5px;
+                                            font-weight: 500;
+                                            vertical-alignment: center;
+
+                                            animate color { duration: 200ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+                                        }
+
+                                        if row-ta.has-hover || folder.selected: HorizontalLayout {
+                                            spacing: 2px;
+                                            alignment: end;
+
+                                            VerticalLayout {
+                                                alignment: center;
+                                                IconButton {
+                                                    btn-size: 22px;
+                                                    corner-radius: 6px;
+                                                    clicked => { root.request-new-folder(folder.id); }
+                                                    PlusIcon { size: 12px; icon-color: Theme.text-secondary; }
+                                                }
+                                            }
+
+                                            VerticalLayout {
+                                                alignment: center;
+                                                IconButton {
+                                                    btn-size: 22px;
+                                                    corner-radius: 6px;
+                                                    clicked => { root.request-rename-folder(folder.id, folder.name); }
+                                                    EditIcon { size: 12px; icon-color: Theme.text-secondary; }
+                                                }
+                                            }
+
+                                            VerticalLayout {
+                                                alignment: center;
+                                                IconButton {
+                                                    btn-size: 22px;
+                                                    corner-radius: 6px;
+                                                    danger: true;
+                                                    clicked => { root.request-delete-folder(folder.id, folder.name); }
+                                                    TrashIcon { size: 12px; icon-color: Theme.danger; }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            Rectangle { height: 10px; }
+
+                            // TAGS collapsible section
+                            SectionToggleHeader {
+                                label: "TAGS";
+                                expanded: root.tags-expanded;
+                                show-clear: root.active-tag-label != "";
+                                toggled => { root.tags-expanded = !root.tags-expanded; }
+                                clear-clicked => { root.clear-tag-filter(); }
+                            }
+
+                            if root.tags-expanded && root.tag-chip-lines.length == 0: VerticalLayout {
+                                padding-left: 9px;
+                                padding-right: 10px;
+                                padding-top: 4px;
+
+                                Text {
+                                    text: "Type #tags in any unlocked note to organize automatically.";
+                                    color: Theme.text-tertiary;
+                                    opacity: 0.76;
+                                    font-size: 11.5px;
+                                    wrap: word-wrap;
+
+                                    animate color { duration: 200ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+                                }
+                            }
+
+                            if root.tags-expanded && root.tag-chip-lines.length > 0: VerticalLayout {
+                                padding-left: 6px;
+                                padding-right: 6px;
+                                padding-top: 4px;
+                                spacing: 5px;
+
+                                for line in root.tag-chip-lines: HorizontalLayout {
+                                    spacing: 5px;
+                                    alignment: start;
+
+                                    for tag in line.items: tag-chip := Rectangle {
+                                        height: 24px;
+                                        border-radius: 12px;
+                                        background: chip-ta.pressed ? Theme.bg-capsule-active
+                                                  : tag.selected ? Theme.bg-capsule-active
+                                                  : chip-ta.has-hover ? Theme.bg-hover
+                                                  : Theme.bg-input;
+                                        border-width: 1px;
+                                        border-color: tag.selected ? Theme.accent : Theme.border-subtle;
+                                        transform-scale: chip-ta.pressed ? 0.95 : 1.0;
+
+                                        animate background { duration: 150ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+                                        animate border-color { duration: 150ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+                                        animate transform-scale { duration: 110ms; easing: ease-out; }
+
+                                        chip-ta := TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => { root.select-tag(tag.name-norm); }
+                                        }
+
+                                        HorizontalLayout {
+                                            padding-left: 8px;
+                                            padding-right: 7px;
+                                            spacing: 3px;
+                                            alignment: center;
+
+                                            VerticalLayout {
+                                                alignment: center;
+                                                HashIcon {
+                                                    size: 10.5px;
+                                                    icon-color: tag.selected ? Theme.accent : Theme.text-tertiary;
+                                                }
+                                            }
+
+                                            Text {
+                                                text: tag.display-name;
+                                                color: tag.selected ? Theme.accent : Theme.text-primary;
+                                                font-size: 11.5px;
+                                                font-weight: tag.selected ? 600 : 500;
+                                                vertical-alignment: center;
+                                                overflow: elide;
+                                                max-width: 128px;
+                                            }
+
+                                            Text {
+                                                text: tag.note-count;
+                                                color: tag.selected ? Theme.accent : Theme.text-tertiary;
+                                                font-size: 10.5px;
+                                                font-weight: 500;
+                                                vertical-alignment: center;
                                             }
                                         }
                                     }
@@ -406,15 +715,15 @@ export component Sidebar inherits Rectangle {
                     }
 
                     // Auto-fading overlay pill scrollbar
-                    if folder-flick.content-height > folder-flick.height + 2px: sb-area := Rectangle {
-                        property <length> max-scroll: max(1px, folder-flick.content-height - folder-flick.height);
+                    if sidebar-flick.content-height > sidebar-flick.height + 2px: sb-area := Rectangle {
+                        property <length> max-scroll: max(1px, sidebar-flick.content-height - sidebar-flick.height);
                         property <length> track-h: max(1px, parent.height - 8px);
                         property <length> thumb-h: clamp(
-                            self.track-h * (folder-flick.height / max(1px, folder-flick.content-height)),
+                            self.track-h * (sidebar-flick.height / max(1px, sidebar-flick.content-height)),
                             26px,
                             self.track-h
                         );
-                        property <length> thumb-y: (self.track-h - self.thumb-h) * clamp((-folder-flick.content-y) / self.max-scroll, 0, 1);
+                        property <length> thumb-y: (self.track-h - self.thumb-h) * clamp((-sidebar-flick.content-y) / self.max-scroll, 0, 1);
 
                         x: parent.width - 8px;
                         y: 4px;
@@ -428,7 +737,7 @@ export component Sidebar inherits Rectangle {
                                 if (ev.kind == PointerEventKind.down || (ev.kind == PointerEventKind.move && self.pressed))
                                     && sb-area.track-h > sb-area.thumb-h
                                 {
-                                    folder-flick.content-y = -(
+                                    sidebar-flick.content-y = -(
                                         sb-area.max-scroll
                                         * clamp((self.mouse-y - sb-area.thumb-h / 2) / (sb-area.track-h - sb-area.thumb-h), 0, 1)
                                     );

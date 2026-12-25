@@ -12,14 +12,15 @@ use tracing::warn;
 use crate::error::StorageError;
 use crate::paths::StoragePaths;
 use crate::schema::run_migrations;
+use crate::tags_repo::{cleanup_orphan_tags, clear_note_tags, sync_note_tags};
 
 /// Soft-deleted notes are retained in Recently Deleted for 30 days before auto-purge.
 pub const SOFT_DELETE_RETENTION_DAYS: i64 = 30;
 
 /// Primary SQLite + FTS5 persistence repository for Folio.
 pub struct NoteRepository {
-    conn: Connection,
-    paths: StoragePaths,
+    pub(crate) conn: Connection,
+    pub(crate) paths: StoragePaths,
 }
 
 impl NoteRepository {
@@ -40,8 +41,9 @@ impl NoteRepository {
         run_migrations(&mut conn)?;
         paths.enforce_db_permissions()?;
 
-        let repo = Self { conn, paths };
+        let mut repo = Self { conn, paths };
         let _ = repo.purge_expired_deleted_notes(Utc::now())?;
+        repo.backfill_tags_if_needed()?;
         repo.paths.enforce_db_permissions()?;
         Ok(repo)
     }
@@ -267,6 +269,24 @@ impl NoteRepository {
              SET deleted_at = ?1, is_pinned = 0, folder_id = NULL, updated_at = ?1
              WHERE deleted_at IS NULL AND folder_id IN ({placeholders})"
         );
+        let clear_tags_sql = format!(
+            "DELETE FROM note_tags
+             WHERE note_id IN (SELECT id FROM notes WHERE deleted_at IS NULL AND folder_id IN ({placeholders}))"
+        );
+        let clear_fts_tags_sql = format!(
+            "UPDATE notes_fts SET tags_folded = ''
+             WHERE note_id IN (SELECT id FROM notes WHERE deleted_at IS NULL AND folder_id IN ({placeholders}))"
+        );
+        tx.execute(
+            &clear_tags_sql,
+            params_from_iter(subtree_ids.iter().cloned()),
+        )?;
+        tx.execute(
+            &clear_fts_tags_sql,
+            params_from_iter(subtree_ids.iter().cloned()),
+        )?;
+        cleanup_orphan_tags(&tx)?;
+
         let moved_notes = tx.execute(&notes_sql, params_from_iter(soft_delete_params))?;
 
         // Detach any already soft-deleted notes referencing deleted folders.
@@ -380,7 +400,8 @@ impl NoteRepository {
             ],
         )?;
 
-        sync_note_fts(&tx, id, &meta.title, &meta.body_plain_text, "", false)?;
+        let tags_text = sync_note_tags(&tx, id, &document, false)?;
+        sync_note_fts(&tx, id, &meta.title, &meta.body_plain_text, &tags_text, false)?;
         tx.commit()?;
 
         Ok(Note {
@@ -475,7 +496,8 @@ impl NoteRepository {
                 ],
             )?;
 
-            sync_note_fts(&tx, id, &meta.title, &meta.body_plain_text, "", false)?;
+            let tags_text = sync_note_tags(&tx, id, &normalized, false)?;
+            sync_note_fts(&tx, id, &meta.title, &meta.body_plain_text, &tags_text, false)?;
         }
 
         tx.commit()?;
@@ -529,28 +551,39 @@ impl NoteRepository {
     /// Soft-deletes a note into Recently Deleted (unpinned, retained for 30 days).
     pub fn soft_delete_note(&mut self, id: NoteId) -> Result<(), StorageError> {
         let now_str = format_ts(Utc::now());
-        let updated = self.conn.execute(
+        let id_str = id.to_string();
+        let tx = self.conn.transaction()?;
+        let updated = tx.execute(
             "UPDATE notes SET deleted_at = ?1, is_pinned = 0 WHERE id = ?2 AND deleted_at IS NULL",
-            params![now_str, id.to_string()],
+            params![now_str, id_str],
         )?;
         if updated == 0 {
             return Err(StorageError::NotFound(format!("active note {id}")));
         }
+        clear_note_tags(&tx, id)?;
+        tx.execute(
+            "UPDATE notes_fts SET tags_folded = '' WHERE note_id = ?1",
+            [&id_str],
+        )?;
+        tx.commit()?;
         Ok(())
     }
 
     /// Restores a soft-deleted note back to its folder (or All Notes if its folder was removed).
     pub fn restore_note(&mut self, id: NoteId) -> Result<(), StorageError> {
+        let id_str = id.to_string();
         let tx = self.conn.transaction()?;
-        let folder_id: Option<Option<String>> = tx
+        let existing: Option<(Option<String>, Option<String>, i64)> = tx
             .query_row(
-                "SELECT folder_id FROM notes WHERE id = ?1 AND deleted_at IS NOT NULL",
-                [id.to_string()],
-                |row| row.get(0),
+                "SELECT folder_id, content_json, is_locked
+                 FROM notes
+                 WHERE id = ?1 AND deleted_at IS NOT NULL",
+                [&id_str],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
             )
             .optional()?;
 
-        let Some(prev_folder) = folder_id else {
+        let Some((prev_folder, content_json, is_locked)) = existing else {
             return Err(StorageError::NotFound(format!("deleted note {id}")));
         };
 
@@ -571,8 +604,18 @@ impl NoteRepository {
 
         tx.execute(
             "UPDATE notes SET deleted_at = NULL, folder_id = ?1 WHERE id = ?2",
-            params![valid_folder, id.to_string()],
+            params![valid_folder, id_str],
         )?;
+
+        if is_locked == 0
+            && let Some(json) = content_json
+            && let Ok(doc) = Document::from_json(&json)
+        {
+            let meta = doc.extract_metadata();
+            let tags_text = sync_note_tags(&tx, id, &doc, false)?;
+            sync_note_fts(&tx, id, &meta.title, &meta.body_plain_text, &tags_text, false)?;
+        }
+
         tx.commit()?;
         Ok(())
     }
@@ -586,7 +629,9 @@ impl NoteRepository {
         if deleted == 0 {
             return Err(StorageError::NotFound(format!("note {id}")));
         }
+        cleanup_orphan_tags(&tx)?;
         tx.commit()?;
+        let _ = self.gc_unreferenced_blobs()?;
         Ok(())
     }
 
@@ -599,7 +644,9 @@ impl NoteRepository {
             [],
         )?;
         let count = tx.execute("DELETE FROM notes WHERE deleted_at IS NOT NULL", [])?;
+        cleanup_orphan_tags(&tx)?;
         tx.commit()?;
+        let _ = self.gc_unreferenced_blobs()?;
         Ok(count)
     }
 
@@ -618,7 +665,9 @@ impl NoteRepository {
             "DELETE FROM notes WHERE deleted_at IS NOT NULL AND deleted_at <= ?1",
             [&cutoff],
         )?;
+        cleanup_orphan_tags(&tx)?;
         tx.commit()?;
+        let _ = self.gc_unreferenced_blobs()?;
         Ok(deleted)
     }
 
@@ -643,37 +692,64 @@ impl NoteRepository {
     /// Lists notes matching `filter`, ordered by `sort_order`, optionally filtered & ranked via FTS5.
     pub fn list_notes(
         &self,
-        filter: CollectionFilter,
+        filter: &CollectionFilter,
         sort_order: SortOrder,
         search_query: &str,
     ) -> Result<Vec<NoteSummary>, StorageError> {
         let fts_query = build_fts5_query(search_query);
 
-        let mut where_clauses: Vec<&'static str> = Vec::new();
+        let mut where_clauses: Vec<String> = Vec::new();
         let mut bound_params: Vec<rusqlite::types::Value> = Vec::new();
 
         match filter {
             CollectionFilter::AllNotes => {
-                where_clauses.push("n.deleted_at IS NULL");
+                where_clauses.push("n.deleted_at IS NULL".to_string());
             }
             CollectionFilter::Pinned => {
-                where_clauses.push("n.deleted_at IS NULL");
-                where_clauses.push("n.is_pinned = 1");
+                where_clauses.push("n.deleted_at IS NULL".to_string());
+                where_clauses.push("n.is_pinned = 1".to_string());
             }
             CollectionFilter::RecentlyDeleted => {
-                where_clauses.push("n.deleted_at IS NOT NULL");
+                where_clauses.push("n.deleted_at IS NOT NULL".to_string());
             }
             CollectionFilter::Folder(fid) => {
-                where_clauses.push("n.deleted_at IS NULL");
-                where_clauses.push("n.folder_id = ?");
+                where_clauses.push("n.deleted_at IS NULL".to_string());
+                where_clauses.push("n.folder_id = ?".to_string());
                 bound_params.push(rusqlite::types::Value::Text(fid.to_string()));
+            }
+            CollectionFilter::SmartFolder(sfid) => {
+                where_clauses.push("n.deleted_at IS NULL".to_string());
+                if let Some(sf) = self.get_smart_folder(*sfid)? {
+                    let pred = crate::smart_folders_repo::compile_smart_folder_where(
+                        &self.conn,
+                        &sf.rules,
+                        Utc::now(),
+                        &mut bound_params,
+                    )?;
+                    where_clauses.push(pred);
+                } else {
+                    where_clauses.push("0 = 1".to_string());
+                }
+            }
+            CollectionFilter::Tag(tag_norm) => {
+                where_clauses.push("n.deleted_at IS NULL".to_string());
+                where_clauses.push("n.is_locked = 0".to_string());
+                where_clauses.push(
+                    "EXISTS (
+                        SELECT 1 FROM note_tags nt
+                        INNER JOIN tags t ON t.id = nt.tag_id
+                        WHERE nt.note_id = n.id AND t.name_norm = ?
+                    )"
+                    .to_string(),
+                );
+                bound_params.push(rusqlite::types::Value::Text(tag_norm.clone()));
             }
         }
 
         let in_deleted = matches!(filter, CollectionFilter::RecentlyDeleted);
 
         let sql = if let Some(ref fts) = fts_query {
-            where_clauses.push("notes_fts MATCH ?");
+            where_clauses.push("notes_fts MATCH ?".to_string());
             bound_params.push(rusqlite::types::Value::Text(fts.clone()));
             let where_sql = where_clauses.join(" AND ");
             let pin_order = if in_deleted { "" } else { "n.is_pinned DESC, " };
@@ -1051,7 +1127,7 @@ mod tests {
 
         // Title match ("İstanbul Notları") ranks above body-only match ("Shopping List").
         let hits = repo
-            .list_notes(CollectionFilter::AllNotes, SortOrder::DateEdited, "istanbul")
+            .list_notes(&CollectionFilter::AllNotes, SortOrder::DateEdited, "istanbul")
             .unwrap();
         assert_eq!(hits.len(), 2);
         assert_eq!(hits[0].id, n1.id);
@@ -1060,7 +1136,7 @@ mod tests {
         // Turkish dotted/dotless I matching across "Işık", "ışık", "IŞIK", and "isik".
         for q in ["ışık", "Işık", "IŞIK", "isik", "hiz"] {
             let res = repo
-                .list_notes(CollectionFilter::AllNotes, SortOrder::DateEdited, q)
+                .list_notes(&CollectionFilter::AllNotes, SortOrder::DateEdited, q)
                 .unwrap();
             assert_eq!(res.len(), 1, "expected match for query '{q}'");
             assert_eq!(res[0].id, n1.id);
@@ -1069,7 +1145,7 @@ mod tests {
         // Adversarial FTS5 syntax characters never error.
         let weird = repo
             .list_notes(
-                CollectionFilter::AllNotes,
+                &CollectionFilter::AllNotes,
                 SortOrder::DateEdited,
                 r#"NOT OR "title:foo" *** ---"#,
             )

@@ -736,6 +736,7 @@ fn build_cell_layout(
                     highlight: span.highlight,
                     is_link: span.link.is_some(),
                     is_code,
+                    is_tag: false,
                 });
             }
 

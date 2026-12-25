@@ -1,13 +1,19 @@
+use std::collections::HashMap;
 use std::ops::Range;
 
 use cosmic_text::{
     Attrs, Buffer, Family, FontSystem, Metrics, Shaping, Style, SwashCache, Weight, Wrap,
 };
 use folio_core::{
-    Block, BlockId, BlockKind, DocPos, Document, FindMatch, HighlightColor, InlineSpan, ListType,
-    MarkFlags, Selection, TextStyle, ops,
+    AttachmentDisplay, AttachmentId, Block, BlockId, BlockKind, DocPos, Document, FindMatch,
+    HighlightColor, InlineSpan, InlineTagMatch, ListType, MarkFlags, Selection, TextStyle,
+    find_inline_tags_in_spans, ops,
 };
 
+use crate::attachments::{
+    ATTACHMENT_SPACING_AFTER, ATTACHMENT_SPACING_BEFORE, AttachmentBlockLayout, AttachmentHit,
+    AttachmentRenderData, build_attachment_layout,
+};
 use crate::table::{
     TABLE_FONT_SIZE, TABLE_LINE_HEIGHT, TABLE_SPACING_AFTER, TABLE_SPACING_BEFORE, TableLayout,
 };
@@ -63,6 +69,7 @@ pub struct SpanDecoration {
     pub highlight: Option<HighlightColor>,
     pub is_link: bool,
     pub is_code: bool,
+    pub is_tag: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -84,6 +91,13 @@ pub enum BlockVisualKind {
         cols: usize,
         width_bits: Vec<u32>,
     },
+    Attachment {
+        attachment_id: AttachmentId,
+        display: AttachmentDisplay,
+        caption: Option<String>,
+        has_meta: bool,
+        has_preview: bool,
+    },
 }
 
 /// Cached `cosmic-text` layout for a single document block.
@@ -102,8 +116,10 @@ pub struct BlockLayout {
     pub checkbox_rect: Option<RectF>,
     pub card_rect: Option<RectF>,
     pub table_layout: Option<Box<TableLayout>>,
+    pub attachment_layout: Option<Box<AttachmentBlockLayout>>,
     pub buffer: Buffer,
     pub decorations: Vec<SpanDecoration>,
+    pub inline_tags: Vec<InlineTagMatch>,
     pub dirty: bool,
 }
 
@@ -202,10 +218,21 @@ impl DocumentLayout {
 
     /// Synchronizes block layouts with `doc`, reshaping only blocks that changed or are dirty.
     pub fn sync_document(&mut self, doc: &Document, palette: EditorPalette) {
+        let empty = HashMap::new();
+        self.sync_document_with_attachments(doc, palette, &empty);
+    }
+
+    /// Synchronizes block layouts with `doc` and attachment metadata/preview cache.
+    pub fn sync_document_with_attachments(
+        &mut self,
+        doc: &Document,
+        palette: EditorPalette,
+        attachments: &HashMap<AttachmentId, AttachmentRenderData>,
+    ) {
         let theme_changed = self.palette_dark != palette.dark;
         self.palette_dark = palette.dark;
 
-        let visual_kinds = compute_visual_kinds(&doc.blocks);
+        let visual_kinds = compute_visual_kinds(&doc.blocks, attachments);
 
         if self.blocks.len() == doc.blocks.len() {
             for (idx, block) in doc.blocks.iter().enumerate() {
@@ -217,14 +244,23 @@ impl DocumentLayout {
                     || self.blocks[idx].visual_kind != *expected_kind;
 
                 if needs_rebuild {
-                    self.blocks[idx] =
-                        self.build_block_layout(block, expected_kind.clone(), palette);
+                    self.blocks[idx] = self.build_block_layout(
+                        block,
+                        expected_kind.clone(),
+                        palette,
+                        attachments,
+                    );
                 }
             }
         } else {
             self.blocks.clear();
             for (idx, block) in doc.blocks.iter().enumerate() {
-                let entry = self.build_block_layout(block, visual_kinds[idx].clone(), palette);
+                let entry = self.build_block_layout(
+                    block,
+                    visual_kinds[idx].clone(),
+                    palette,
+                    attachments,
+                );
                 self.blocks.push(entry);
             }
         }
@@ -247,6 +283,7 @@ impl DocumentLayout {
         block: &Block,
         visual_kind: BlockVisualKind,
         palette: EditorPalette,
+        attachments: &HashMap<AttachmentId, AttachmentRenderData>,
     ) -> BlockLayout {
         let metrics = metrics_for_visual_kind(&visual_kind);
         let (text_x_offset, right_pad, extra_top, extra_bottom) = match &visual_kind {
@@ -265,7 +302,8 @@ impl DocumentLayout {
             ),
             BlockVisualKind::Paragraph(_)
             | BlockVisualKind::Divider
-            | BlockVisualKind::Table { .. } => (0.0, 0.0, 0.0, 0.0),
+            | BlockVisualKind::Table { .. }
+            | BlockVisualKind::Attachment { .. } => (0.0, 0.0, 0.0, 0.0),
         };
 
         let text_width = (self.column_width - text_x_offset - right_pad).max(100.0);
@@ -300,8 +338,10 @@ impl DocumentLayout {
                 checkbox_rect: None,
                 card_rect: None,
                 table_layout: Some(Box::new(tbl)),
+                attachment_layout: None,
                 buffer,
                 decorations: Vec::new(),
+                inline_tags: Vec::new(),
                 dirty: false,
             };
         }
@@ -329,8 +369,55 @@ impl DocumentLayout {
                 checkbox_rect: None,
                 card_rect: None,
                 table_layout: None,
+                attachment_layout: None,
                 buffer,
                 decorations: Vec::new(),
+                inline_tags: Vec::new(),
+                dirty: false,
+            };
+        }
+
+        // Attachment block delegates layout to attachments.rs.
+        if let BlockKind::Attachment {
+            attachment_id,
+            caption,
+            display,
+        } = &block.kind
+        {
+            let att_layout = build_attachment_layout(
+                *attachment_id,
+                caption.as_deref(),
+                *display,
+                attachments.get(attachment_id),
+                self.column_width,
+                &mut self.font_system,
+                palette,
+            );
+            let content_height = att_layout.total_height;
+            let total_height = metrics.spacing_before + content_height + metrics.spacing_after;
+            let buffer = Buffer::new(
+                &mut self.font_system,
+                Metrics::new(metrics.font_size, metrics.line_height),
+            );
+            return BlockLayout {
+                block_id: block.id,
+                visual_kind,
+                metrics,
+                y_top: 0.0,
+                text_y: 0.0,
+                text_x_offset: 0.0,
+                text_width: self.column_width,
+                content_height,
+                total_height,
+                text_len: 0,
+                line_byte_starts: vec![0],
+                checkbox_rect: None,
+                card_rect: None,
+                table_layout: None,
+                attachment_layout: Some(Box::new(att_layout)),
+                buffer,
+                decorations: Vec::new(),
+                inline_tags: Vec::new(),
                 dirty: false,
             };
         }
@@ -339,6 +426,11 @@ impl DocumentLayout {
         let plain = block.plain_text();
         let text_len = plain.len();
         let line_byte_starts = compute_line_byte_starts(&plain);
+        let inline_tags = if matches!(visual_kind, BlockVisualKind::CodeBlock { .. }) {
+            Vec::new()
+        } else {
+            find_inline_tags_in_spans(&spans)
+        };
 
         let mut buffer = Buffer::new(
             &mut self.font_system,
@@ -381,6 +473,19 @@ impl DocumentLayout {
         } else if matches!(visual_kind, BlockVisualKind::CodeBlock { .. }) {
             buffer.set_text(&plain, &default_attrs, Shaping::Advanced, None);
         } else {
+            for tag in &inline_tags {
+                decorations.push(SpanDecoration {
+                    start: tag.start,
+                    end: tag.end,
+                    underline: false,
+                    strikethrough: is_checked_item,
+                    highlight: None,
+                    is_link: false,
+                    is_code: false,
+                    is_tag: true,
+                });
+            }
+
             let mut rich_runs: Vec<(&str, Attrs<'_>)> = Vec::with_capacity(spans.len());
             for span in &spans {
                 let start = cursor;
@@ -417,10 +522,26 @@ impl DocumentLayout {
                         highlight: span.highlight,
                         is_link: span.link.is_some(),
                         is_code,
+                        is_tag: false,
                     });
                 }
 
-                rich_runs.push((span.text.as_str(), attrs));
+                if inline_tags.is_empty() || is_code || span.link.is_some() {
+                    rich_runs.push((span.text.as_str(), attrs));
+                } else {
+                    let mut tag_attrs = attrs.clone().color(palette.tag_text.to_cosmic());
+                    if !span.marks.contains(MarkFlags::BOLD) {
+                        tag_attrs = tag_attrs.weight(Weight::MEDIUM);
+                    }
+                    push_span_split_by_tags(
+                        span.text.as_str(),
+                        start,
+                        &inline_tags,
+                        &attrs,
+                        &tag_attrs,
+                        &mut rich_runs,
+                    );
+                }
             }
             buffer.set_rich_text(rich_runs, &default_attrs, Shaping::Advanced, None);
         }
@@ -453,8 +574,10 @@ impl DocumentLayout {
             checkbox_rect: None,
             card_rect: None,
             table_layout: None,
+            attachment_layout: None,
             buffer,
             decorations,
+            inline_tags,
             dirty: false,
         }
     }
@@ -596,6 +719,41 @@ impl DocumentLayout {
         Some((idx, row, col, offset))
     }
 
+    /// Checks whether document-space coordinates `(x, doc_y)` hit an attachment block or its
+    /// `•••` menu pill.
+    pub fn hit_test_attachment(&self, x: f32, doc_y: f32, scroll_y: f32) -> Option<AttachmentHit> {
+        if self.blocks.is_empty() {
+            return None;
+        }
+        let idx = self
+            .blocks
+            .partition_point(|b| b.y_top + b.total_height <= doc_y);
+        if idx >= self.blocks.len() {
+            return None;
+        }
+        let blk = &self.blocks[idx];
+        let att = blk.attachment_layout.as_deref()?;
+        let local_x = x - self.column_x;
+        let local_y = doc_y - blk.text_y;
+        if !att.content_rect.contains(local_x, local_y) {
+            return None;
+        }
+        let hit_menu_button = att.menu_btn_rect.contains(local_x, local_y);
+        let screen_rect = RectF {
+            x: self.column_x + att.content_rect.x,
+            y: blk.text_y - scroll_y + att.content_rect.y,
+            width: att.content_rect.width,
+            height: att.content_rect.height,
+        };
+        Some(AttachmentHit {
+            block_idx: idx,
+            attachment_id: att.attachment_id,
+            is_image: att.is_image && att.display == AttachmentDisplay::Inline,
+            hit_menu_button,
+            screen_rect,
+        })
+    }
+
     /// Checks whether document-space coordinates `(x, y)` directly hit a linked text span
     /// (including links inside table cells).
     pub fn link_at_point(&self, doc: &Document, x: f32, y: f32) -> Option<String> {
@@ -607,6 +765,9 @@ impl DocumentLayout {
             return None;
         }
         let blk = &self.blocks[idx];
+        if blk.attachment_layout.is_some() {
+            return None;
+        }
         if let Some(tbl) = blk.table_layout.as_deref() {
             let (row, col, raw_off) = tbl.hit_test_cell_glyph(self.column_x, blk.text_y, x, y)?;
             let text = folio_core::table_ops::cell_plain_text(doc, idx, row, col);
@@ -646,6 +807,55 @@ impl DocumentLayout {
         ops::link_span_range_at(doc, DocPos::new(idx, clamped), None).map(|(_, _, url)| url)
     }
 
+    /// Checks whether document-space coordinates `(x, y)` directly hit an inline `#tag` token,
+    /// returning its canonical normalized tag key (`name_norm`).
+    pub fn tag_at_point(&self, doc: &Document, x: f32, y: f32) -> Option<String> {
+        if self.blocks.is_empty() || doc.blocks.is_empty() {
+            return None;
+        }
+        let idx = self.blocks.partition_point(|b| b.y_top + b.total_height <= y);
+        if idx >= self.blocks.len() {
+            return None;
+        }
+        let blk = &self.blocks[idx];
+        if blk.inline_tags.is_empty()
+            || blk.table_layout.is_some()
+            || blk.attachment_layout.is_some()
+        {
+            return None;
+        }
+
+        let local_x = x - (self.column_x + blk.text_x_offset);
+        let local_y = y - blk.text_y;
+        if local_x < 0.0 || local_y < 0.0 || local_y > blk.content_height {
+            return None;
+        }
+
+        let mut inside_glyph = false;
+        for run in blk.buffer.layout_runs() {
+            if local_y >= run.line_top && local_y < run.line_top + run.line_height {
+                let max_x = run
+                    .glyphs
+                    .iter()
+                    .map(|g| g.x + g.w)
+                    .fold(0.0f32, f32::max);
+                if local_x <= max_x + 3.0 {
+                    inside_glyph = true;
+                }
+                break;
+            }
+        }
+        if !inside_glyph {
+            return None;
+        }
+
+        let offset = hit_test_block(blk, local_x, local_y);
+        blk.inline_tags
+            .iter()
+            .find(|t| offset >= t.start && offset <= t.end)
+            .map(|t| t.name_norm.clone())
+    }
+
     /// Maps document-space logical coordinates `(x, y)` (where `y` already includes `scroll_y`)
     /// to a valid [`DocPos`] caret location.
     pub fn hit_test(&self, doc: &Document, x: f32, y: f32) -> DocPos {
@@ -663,7 +873,9 @@ impl DocumentLayout {
         let blk = &self.blocks[block_idx];
         if matches!(
             blk.visual_kind,
-            BlockVisualKind::Divider | BlockVisualKind::Table { .. }
+            BlockVisualKind::Divider
+                | BlockVisualKind::Table { .. }
+                | BlockVisualKind::Attachment { .. }
         ) {
             return DocPos::new(block_idx, 0);
         }
@@ -694,6 +906,13 @@ impl DocumentLayout {
         if let Some(tbl) = blk.table_layout.as_deref() {
             let (r, c) = cell.unwrap_or((0, 0));
             return tbl.caret_rect_in_cell(self.column_x, blk.text_y, r, c, pos.offset);
+        }
+        if let Some(att) = blk.attachment_layout.as_deref() {
+            return CaretRect {
+                x: self.column_x,
+                y: blk.text_y,
+                height: att.total_height.max(18.0),
+            };
         }
         if matches!(blk.visual_kind, BlockVisualKind::Divider) {
             return CaretRect {
@@ -737,7 +956,10 @@ impl DocumentLayout {
             if block_idx > 0 {
                 let prev_idx = block_idx - 1;
                 let prev_blk = &self.blocks[prev_idx];
-                if matches!(prev_blk.visual_kind, BlockVisualKind::Divider) {
+                if matches!(
+                    prev_blk.visual_kind,
+                    BlockVisualKind::Divider | BlockVisualKind::Attachment { .. }
+                ) {
                     return DocPos::new(prev_idx, 0);
                 }
                 let prev_runs = collect_visual_lines(prev_blk);
@@ -762,7 +984,10 @@ impl DocumentLayout {
         if block_idx + 1 < self.blocks.len() {
             let next_idx = block_idx + 1;
             let next_blk = &self.blocks[next_idx];
-            if matches!(next_blk.visual_kind, BlockVisualKind::Divider) {
+            if matches!(
+                next_blk.visual_kind,
+                BlockVisualKind::Divider | BlockVisualKind::Attachment { .. }
+            ) {
                 return DocPos::new(next_idx, 0);
             }
             let next_runs = collect_visual_lines(next_blk);
@@ -820,6 +1045,17 @@ impl DocumentLayout {
                     width: self.column_width,
                     height: 10.0,
                 });
+                continue;
+            }
+            if matches!(blk.visual_kind, BlockVisualKind::Attachment { .. }) {
+                if let Some(att) = blk.attachment_layout.as_deref() {
+                    rects.push(RectF {
+                        x: self.column_x - 3.0,
+                        y: blk.text_y - 3.0,
+                        width: att.content_rect.width + 6.0,
+                        height: att.content_rect.height + 6.0,
+                    });
+                }
                 continue;
             }
             let sel_start = if b_idx == start.block { start.offset } else { 0 };
@@ -925,7 +1161,10 @@ fn to_roman_lower(mut n: usize) -> String {
     out
 }
 
-fn compute_visual_kinds(blocks: &[Block]) -> Vec<BlockVisualKind> {
+fn compute_visual_kinds(
+    blocks: &[Block],
+    attachments: &HashMap<AttachmentId, AttachmentRenderData>,
+) -> Vec<BlockVisualKind> {
     let mut out = Vec::with_capacity(blocks.len());
     let mut numbered_stack: Vec<(u8, usize)> = Vec::new();
 
@@ -1000,7 +1239,22 @@ fn compute_visual_kinds(blocks: &[Block]) -> Vec<BlockVisualKind> {
                     width_bits,
                 });
             }
-            _ => {
+            BlockKind::Attachment {
+                attachment_id,
+                caption,
+                display,
+            } => {
+                numbered_stack.clear();
+                let meta = attachments.get(attachment_id);
+                out.push(BlockVisualKind::Attachment {
+                    attachment_id: *attachment_id,
+                    display: *display,
+                    caption: caption.clone(),
+                    has_meta: meta.is_some(),
+                    has_preview: meta.is_some_and(|m| m.preview.is_some()),
+                });
+            }
+            BlockKind::LinkCard { .. } => {
                 numbered_stack.clear();
                 out.push(BlockVisualKind::Paragraph(TextStyle::Body));
             }
@@ -1049,6 +1303,14 @@ fn metrics_for_visual_kind(kind: &BlockVisualKind) -> BlockMetrics {
             line_height: TABLE_LINE_HEIGHT,
             spacing_before: TABLE_SPACING_BEFORE,
             spacing_after: TABLE_SPACING_AFTER,
+            weight: Weight::NORMAL,
+            monospace: false,
+        },
+        BlockVisualKind::Attachment { .. } => BlockMetrics {
+            font_size: 13.0,
+            line_height: 18.0,
+            spacing_before: ATTACHMENT_SPACING_BEFORE,
+            spacing_after: ATTACHMENT_SPACING_AFTER,
             weight: Weight::NORMAL,
             monospace: false,
         },
@@ -1321,4 +1583,51 @@ fn collect_block_range_rects(
         extends_to_next_block,
         out,
     );
+}
+
+fn push_span_split_by_tags<'a>(
+    text: &'a str,
+    span_start: usize,
+    tags: &[InlineTagMatch],
+    normal_attrs: &Attrs<'a>,
+    tag_attrs: &Attrs<'a>,
+    out: &mut Vec<(&'a str, Attrs<'a>)>,
+) {
+    let span_end = span_start + text.len();
+    let mut cursor = span_start;
+
+    for tag in tags {
+        if tag.end <= cursor {
+            continue;
+        }
+        if tag.start >= span_end {
+            break;
+        }
+
+        let ov_start = tag.start.max(cursor);
+        let ov_end = tag.end.min(span_end);
+
+        if ov_start > cursor {
+            let s0 = ops::clamp_to_char_boundary(text, cursor - span_start);
+            let s1 = ops::clamp_to_char_boundary(text, ov_start - span_start);
+            if s0 < s1 {
+                out.push((&text[s0..s1], normal_attrs.clone()));
+            }
+        }
+        if ov_end > ov_start {
+            let s0 = ops::clamp_to_char_boundary(text, ov_start - span_start);
+            let s1 = ops::clamp_to_char_boundary(text, ov_end - span_start);
+            if s0 < s1 {
+                out.push((&text[s0..s1], tag_attrs.clone()));
+            }
+        }
+        cursor = ov_end;
+    }
+
+    if cursor < span_end {
+        let s0 = ops::clamp_to_char_boundary(text, cursor - span_start);
+        if s0 < text.len() {
+            out.push((&text[s0..], normal_attrs.clone()));
+        }
+    }
 }
