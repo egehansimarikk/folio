@@ -14,11 +14,13 @@ use std::rc::Rc;
 use folio_storage::StoragePaths;
 use slint::winit_030::{EventResult, WinitWindowAccessor, winit::event::WindowEvent};
 use slint::{CloseRequestResponse, ComponentHandle};
-use tracing::error;
+use tracing::{debug, error, warn};
 use tracing_subscriber::EnvFilter;
 
 use crate::state::AppController;
 use crate::worker::StorageWorker;
+
+const APP_ID: &str = "folio";
 
 slint::include_modules!();
 
@@ -45,6 +47,38 @@ fn parse_storage_paths() -> Result<StoragePaths, folio_storage::StorageError> {
     StoragePaths::xdg()
 }
 
+fn configure_window_backend() {
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        use slint::winit_030::winit::platform::wayland::WindowAttributesExtWayland;
+
+        if let Err(err) = slint::BackendSelector::new()
+            .with_winit_window_attributes_hook(|attrs| attrs.with_name(APP_ID, APP_ID))
+            .select()
+        {
+            warn!("failed to configure winit backend with Wayland app_id '{APP_ID}': {err}");
+            if let Err(xdg_err) = slint::set_xdg_app_id(APP_ID) {
+                warn!("failed to set fallback XDG app_id '{APP_ID}': {xdg_err}");
+            }
+        }
+    }
+}
+
+fn minimize_window(win: &MainWindow) {
+    let minimized_via_winit = win
+        .window()
+        .with_winit_window(|winit_win| {
+            debug!("invoking winit::window::Window::set_minimized(true)");
+            winit_win.set_minimized(true);
+        })
+        .is_some();
+
+    if !minimized_via_winit {
+        debug!("no active winit window; falling back to slint::Window::set_minimized(true)");
+        win.window().set_minimized(true);
+    }
+}
+
 fn bind_csd_window_controls(ui: &MainWindow, controller: &Rc<RefCell<AppController>>) {
     {
         let ui_weak = ui.as_weak();
@@ -59,8 +93,17 @@ fn bind_csd_window_controls(ui: &MainWindow, controller: &Rc<RefCell<AppControll
     {
         let ui_weak = ui.as_weak();
         ui.on_window_minimize(move || {
-            if let Some(win) = ui_weak.upgrade() {
-                win.window().set_minimized(true);
+            debug!("window-minimize callback triggered");
+            let ui_weak_deferred = ui_weak.clone();
+            if slint::invoke_from_event_loop(move || {
+                if let Some(win) = ui_weak_deferred.upgrade() {
+                    minimize_window(&win);
+                }
+            })
+            .is_err()
+                && let Some(win) = ui_weak.upgrade()
+            {
+                minimize_window(&win);
             }
         });
     }
@@ -124,6 +167,8 @@ fn main() {
             std::process::exit(1);
         }
     };
+
+    configure_window_backend();
 
     let ui = match MainWindow::new() {
         Ok(win) => win,
@@ -229,6 +274,8 @@ mod ui_interaction_tests {
         let canvas_focused = Rc::new(Cell::new(false));
         let pinned_nav_hits = Rc::new(Cell::new(0usize));
         let select_note_hits = Rc::new(Cell::new(0usize));
+        let close_hits = Rc::new(Cell::new(0usize));
+        let minimize_hits = Rc::new(Cell::new(0usize));
         let maximize_hits = Rc::new(Cell::new(0usize));
 
         {
@@ -256,6 +303,14 @@ mod ui_interaction_tests {
         {
             let h = Rc::clone(&select_note_hits);
             ui.on_select_note(move |_| h.set(h.get() + 1));
+        }
+        {
+            let h = Rc::clone(&close_hits);
+            ui.on_window_close(move || h.set(h.get() + 1));
+        }
+        {
+            let h = Rc::clone(&minimize_hits);
+            ui.on_window_minimize(move || h.set(h.get() + 1));
         }
         {
             let h = Rc::clone(&maximize_hits);
@@ -302,7 +357,21 @@ mod ui_interaction_tests {
         sw.dispatch_event(WindowEvent::KeyReleased { text: "a".into() });
         assert_eq!(key_hits.get(), 1, "typing must reach canvas-key-pressed");
 
-        // 3. Click sidebar nav item, note list card, and Aa toolbar button.
+        // 3. Click sidebar nav item, note list card, Aa toolbar button, and traffic lights.
+        click(30.0, 30.0);
+        assert_eq!(close_hits.get(), 1, "red close traffic light click must work");
+
+        click(50.0, 30.0);
+        click(43.0, 23.0);
+        assert_eq!(
+            minimize_hits.get(),
+            2,
+            "yellow minimize traffic light center and outer edge clicks must work"
+        );
+
+        click(70.0, 30.0);
+        assert_eq!(maximize_hits.get(), 1, "green maximize traffic light click must work");
+
         click(100.0, 95.0);
         assert_eq!(pinned_nav_hits.get(), 1, "sidebar Pinned click must work");
 
@@ -431,6 +500,23 @@ mod ui_interaction_tests {
             text: slint::platform::Key::Escape.into(),
         });
         assert!(lb_closed.get(), "Esc must dismiss Lightbox");
+
+        // Non-winit backend fallback path sets minimized cleanly without panicking.
+        minimize_window(&ui);
+        assert!(ui.window().is_minimized(), "minimize_window fallback must mark window minimized");
+    }
+
+    #[test]
+    fn desktop_entry_matches_app_id() {
+        let desktop = include_str!("../assets/folio.desktop");
+        assert!(
+            desktop.lines().any(|line| line == format!("StartupWMClass={APP_ID}")),
+            "folio.desktop must declare StartupWMClass={APP_ID}"
+        );
+        assert!(
+            desktop.lines().any(|line| line == format!("Icon={APP_ID}")),
+            "folio.desktop must declare Icon={APP_ID}"
+        );
     }
 }
 

@@ -320,20 +320,30 @@ export component TrafficLights inherits Rectangle {
     private property <bool> group-hover:
         close-ta.has-hover || min-ta.has-hover || max-ta.has-hover || group-ta.has-hover;
 
-    width: 52px;
+    width: 56px;
     height: 16px;
     background: transparent;
 
     group-ta := TouchArea {}
 
     HorizontalLayout {
-        spacing: 8px;
+        spacing: 4px;
         alignment: center;
 
         // Close (Red)
-        VerticalLayout {
-            alignment: center;
+        Rectangle {
+            width: 16px;
+            height: 16px;
+            background: transparent;
+
+            close-ta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.close-clicked(); }
+            }
+
             Rectangle {
+                x: 2px;
+                y: 2px;
                 width: 12px;
                 height: 12px;
                 border-radius: 6px;
@@ -343,11 +353,6 @@ export component TrafficLights inherits Rectangle {
                 transform-scale: close-ta.pressed ? 0.90 : 1.0;
 
                 animate transform-scale { duration: 110ms; easing: ease-out; }
-
-                close-ta := TouchArea {
-                    mouse-cursor: pointer;
-                    clicked => { root.close-clicked(); }
-                }
 
                 Path {
                     x: 3px;
@@ -373,9 +378,19 @@ export component TrafficLights inherits Rectangle {
         }
 
         // Minimize (Yellow)
-        VerticalLayout {
-            alignment: center;
+        Rectangle {
+            width: 16px;
+            height: 16px;
+            background: transparent;
+
+            min-ta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.minimize-clicked(); }
+            }
+
             Rectangle {
+                x: 2px;
+                y: 2px;
                 width: 12px;
                 height: 12px;
                 border-radius: 6px;
@@ -385,11 +400,6 @@ export component TrafficLights inherits Rectangle {
                 transform-scale: min-ta.pressed ? 0.90 : 1.0;
 
                 animate transform-scale { duration: 110ms; easing: ease-out; }
-
-                min-ta := TouchArea {
-                    mouse-cursor: pointer;
-                    clicked => { root.minimize-clicked(); }
-                }
 
                 Rectangle {
                     x: 2.5px;
@@ -406,9 +416,19 @@ export component TrafficLights inherits Rectangle {
         }
 
         // Maximize / Zoom (Green)
-        VerticalLayout {
-            alignment: center;
+        Rectangle {
+            width: 16px;
+            height: 16px;
+            background: transparent;
+
+            max-ta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.maximize-clicked(); }
+            }
+
             Rectangle {
+                x: 2px;
+                y: 2px;
                 width: 12px;
                 height: 12px;
                 border-radius: 6px;
@@ -418,11 +438,6 @@ export component TrafficLights inherits Rectangle {
                 transform-scale: max-ta.pressed ? 0.90 : 1.0;
 
                 animate transform-scale { duration: 110ms; easing: ease-out; }
-
-                max-ta := TouchArea {
-                    mouse-cursor: pointer;
-                    clicked => { root.maximize-clicked(); }
-                }
 
                 Path {
                     x: 3px;
