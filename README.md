@@ -21,7 +21,6 @@ Fast, local-first rich text notes built with Rust, Slint, and `cosmic-text`.
 | --- | --- |
 | ![Folio Light Mode](docs/screenshots/folio-light.png) | ![Folio Dark Mode](docs/screenshots/folio-dark.png) |
 
-> **Note:** Placeholder paths — add `docs/screenshots/folio-light.png` and `docs/screenshots/folio-dark.png` to display screenshots here.
 
 ## Installation
 
