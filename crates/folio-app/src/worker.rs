@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 
 use crossbeam_channel::{Sender, unbounded};
@@ -11,6 +12,8 @@ use folio_storage::{
     NoteRepository, StorageError, StoragePaths, encode_rgba_to_png, load_config, save_config,
 };
 use tracing::{error, info};
+
+use crate::updater::{UpdateInfo, check_for_updates};
 
 #[derive(Debug, Clone)]
 pub struct AttachmentPreviewPayload {
@@ -170,6 +173,9 @@ pub enum WorkerCommand {
         dest_path: PathBuf,
     },
     SaveConfig(AppConfig),
+    CheckForUpdates {
+        force: bool,
+    },
     ShutdownFlush {
         pending_save: Option<(NoteId, Document)>,
         ack: Sender<()>,
@@ -266,6 +272,7 @@ pub enum WorkerEvent {
     AttachmentSaved {
         filename: String,
     },
+    UpdateAvailable(UpdateInfo),
     Error {
         message: String,
     },
@@ -279,8 +286,9 @@ pub struct StorageWorker {
 impl StorageWorker {
     pub fn spawn<F>(paths: StoragePaths, on_event: F) -> Result<Self, StorageError>
     where
-        F: Fn(WorkerEvent) + Send + 'static,
+        F: Fn(WorkerEvent) + Send + Sync + 'static,
     {
+        let on_event = Arc::new(on_event);
         let (tx, rx) = unbounded::<WorkerCommand>();
         let handle = thread::Builder::new()
             .name("folio-storage-worker".to_string())
@@ -307,7 +315,19 @@ impl StorageWorker {
                         break;
                     }
 
-                    if let Err(err) = handle_command(&mut repo, &paths, cmd, &on_event) {
+                    if let WorkerCommand::CheckForUpdates { force } = cmd {
+                        let emit = Arc::clone(&on_event);
+                        let _ = thread::Builder::new()
+                            .name("folio-update-check".to_string())
+                            .spawn(move || {
+                                if let Some(info) = check_for_updates(force) {
+                                    emit(WorkerEvent::UpdateAvailable(info));
+                                }
+                            });
+                        continue;
+                    }
+
+                    if let Err(err) = handle_command(&mut repo, &paths, cmd, on_event.as_ref()) {
                         error!("storage worker command failed: {err}");
                         on_event(WorkerEvent::Error {
                             message: err.to_string(),
@@ -727,7 +747,7 @@ where
         WorkerCommand::SaveConfig(cfg) => {
             save_config(&paths.config_path, &cfg)?;
         }
-        WorkerCommand::ShutdownFlush { .. } => {}
+        WorkerCommand::CheckForUpdates { .. } | WorkerCommand::ShutdownFlush { .. } => {}
     }
 
     Ok(())

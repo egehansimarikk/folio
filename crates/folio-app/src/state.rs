@@ -21,6 +21,7 @@ use slint::{
 use crate::attachments_ui::{document_has_attachment_block, toast_saved_copy};
 use crate::clipboard::ClipboardBridge;
 use crate::quick_switcher::QuickSwitcherState;
+use crate::updater::UpdateInfo;
 use crate::worker::{SelectionUpdate, StorageWorker, ViewSnapshot, WorkerCommand, WorkerEvent};
 use crate::{
     FolderRow, FormattingState, MainWindow, MoveTargetRow, NoteRow, SmartFolderRow, TagChipLine,
@@ -84,6 +85,7 @@ pub struct AppController {
     caret_blink_timer: Timer,
     note_transition_timer: Timer,
     editor_focused: bool,
+    pending_update: Option<UpdateInfo>,
 }
 
 impl AppController {
@@ -119,6 +121,7 @@ impl AppController {
             caret_blink_timer: Timer::default(),
             note_transition_timer: Timer::default(),
             editor_focused: false,
+            pending_update: None,
         }))
     }
 
@@ -797,6 +800,31 @@ impl AppController {
                 }
             });
         }
+        {
+            let ctrl = Rc::clone(controller);
+            ui.on_open_update_release(move || {
+                let url = ctrl
+                    .borrow()
+                    .pending_update
+                    .as_ref()
+                    .map(|u| u.release_url.clone());
+                if let Some(url) = url {
+                    AppController::open_external_url(&ctrl, &url);
+                }
+            });
+        }
+        {
+            let ctrl = Rc::clone(controller);
+            ui.on_copy_update_command(move || {
+                AppController::copy_update_command(&ctrl);
+            });
+        }
+        {
+            let ctrl = Rc::clone(controller);
+            ui.on_dismiss_update(move || {
+                ctrl.borrow_mut().dismiss_update();
+            });
+        }
     }
 
     pub fn bootstrap(&self) {
@@ -824,6 +852,11 @@ impl AppController {
                 state.apply_snapshot(snapshot);
                 let should_focus = selected_note.is_some();
                 state.set_selected_note_in_ui(selected_note, should_focus);
+                if state.config.check_updates_enabled {
+                    state
+                        .worker
+                        .send(WorkerCommand::CheckForUpdates { force: false });
+                }
             }
             WorkerEvent::ViewRefreshed {
                 snapshot,
@@ -977,6 +1010,19 @@ impl AppController {
             }
             WorkerEvent::AttachmentSaved { filename } => {
                 toast_saved_copy(controller, &filename);
+            }
+            WorkerEvent::UpdateAvailable(info) => {
+                let mut state = controller.borrow_mut();
+                if state.config.dismissed_update_version.as_deref() == Some(info.tag_name.as_str())
+                {
+                    return;
+                }
+                if let Some(ui) = state.ui_weak.upgrade() {
+                    ui.set_update_version(info.version.clone().into());
+                    ui.set_update_has_command(info.suggested_command.is_some());
+                    ui.set_update_available(true);
+                }
+                state.pending_update = Some(info);
             }
             WorkerEvent::Error { message } => {
                 Self::show_toast(controller, &message);
@@ -1518,6 +1564,32 @@ impl AppController {
     pub(crate) fn show_toast(controller: &Rc<RefCell<Self>>, message: &str) {
         let state = controller.borrow();
         state.set_toast_message_direct(message);
+    }
+
+    fn copy_update_command(controller: &Rc<RefCell<Self>>) {
+        let copied = {
+            let mut state = controller.borrow_mut();
+            let Some(cmd) = state
+                .pending_update
+                .as_ref()
+                .and_then(|u| u.suggested_command.clone())
+            else {
+                return;
+            };
+            state.clipboard.set_text(&cmd);
+            cmd
+        };
+        Self::show_toast(controller, &format!("Copied: {copied}"));
+    }
+
+    fn dismiss_update(&mut self) {
+        if let Some(info) = self.pending_update.take() {
+            self.config.dismissed_update_version = Some(info.tag_name);
+            self.save_config();
+        }
+        if let Some(ui) = self.ui_weak.upgrade() {
+            ui.set_update_available(false);
+        }
     }
 
     fn apply_config_to_ui(&mut self) {

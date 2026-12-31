@@ -4,6 +4,7 @@ mod file_dialog;
 mod quick_switcher;
 mod smart_folder_ui;
 mod state;
+mod updater;
 mod worker;
 
 use std::cell::RefCell;

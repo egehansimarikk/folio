@@ -45,6 +45,8 @@ mod tests {
             auto_lock_minutes: 15,
             auto_sort_checked: true,
             link_previews_enabled: false,
+            check_updates_enabled: false,
+            dismissed_update_version: Some("v0.2.0".to_string()),
         };
         save_config(&cfg_path, &updated).unwrap();
 

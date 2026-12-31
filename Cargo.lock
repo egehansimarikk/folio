@@ -1233,6 +1233,8 @@ dependencies = [
  "folio-editor",
  "folio-storage",
  "rfd",
+ "serde",
+ "serde_json",
  "slint",
  "slint-build",
  "tempfile",

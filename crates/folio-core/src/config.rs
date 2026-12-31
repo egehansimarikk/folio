@@ -34,6 +34,8 @@ pub struct AppConfig {
     pub auto_lock_minutes: u32,
     pub auto_sort_checked: bool,
     pub link_previews_enabled: bool,
+    pub check_updates_enabled: bool,
+    pub dismissed_update_version: Option<String>,
 }
 
 impl Default for AppConfig {
@@ -46,6 +48,8 @@ impl Default for AppConfig {
             auto_lock_minutes: 5,
             auto_sort_checked: false,
             link_previews_enabled: false,
+            check_updates_enabled: true,
+            dismissed_update_version: None,
         }
     }
 }

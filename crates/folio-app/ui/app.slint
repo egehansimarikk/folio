@@ -129,6 +129,11 @@ export component MainWindow inherits Window {
     // Transient error toast
     in property <string> toast-message: "";
 
+    // Subtle package-aware update notification pill
+    in property <bool> update-available: false;
+    in property <string> update-version: "";
+    in property <bool> update-has-command: false;
+
     // Phase 2B Floating Popovers & In-Note Find Bar state
     in-out property <bool> format-popover-open: false;
     in-out property <bool> list-popover-open: false;
@@ -320,6 +325,11 @@ export component MainWindow inherits Window {
     callback confirm-action();
     callback cancel-confirm();
     callback dismiss-toast();
+
+    // Update notification callbacks
+    callback open-update-release();
+    callback copy-update-command();
+    callback dismiss-update();
 
     public function focus-editor-canvas() {
         editor-pane.focus-canvas();
@@ -695,6 +705,131 @@ export component MainWindow inherits Window {
                     font-weight: 500;
                     vertical-alignment: center;
                     overflow: elide;
+                }
+            }
+        }
+
+        // Subtle macOS 27-style glass update pill (bottom-right)
+        update-pill := Rectangle {
+            visible: root.update-available || self.opacity > 0.01;
+            opacity: root.update-available ? 1.0 : 0.0;
+            x: parent.width - self.width - 18px;
+            y: root.update-available ? parent.height - 56px : parent.height - 42px;
+            height: 36px;
+            border-radius: 18px;
+            background: Theme.bg-sidebar;
+            border-width: 1px;
+            border-color: Theme.border-sidebar;
+            drop-shadow-blur: 18px;
+            drop-shadow-offset-y: 6px;
+            drop-shadow-color: Theme.shadow-sidebar;
+            transform-scale: root.update-available ? 1.0 : 0.96;
+
+            animate opacity { duration: 200ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+            animate y { duration: 220ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+            animate transform-scale { duration: 200ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+
+            HorizontalLayout {
+                padding-left: 12px;
+                padding-right: 6px;
+                spacing: 8px;
+                alignment: center;
+
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 7px;
+                        height: 7px;
+                        border-radius: 3.5px;
+                        background: Theme.accent;
+                    }
+                }
+
+                Text {
+                    text: "Folio " + root.update-version + " available";
+                    color: Theme.text-primary;
+                    font-size: 12px;
+                    font-weight: 500;
+                    vertical-alignment: center;
+                }
+
+                if root.update-has-command: Rectangle {
+                    height: 24px;
+                    border-radius: 12px;
+                    background: copy-ta.has-hover ? Theme.bg-capsule-active : Theme.bg-input;
+                    border-width: 1px;
+                    border-color: Theme.border-subtle;
+
+                    copy-ta := TouchArea {
+                        enabled: root.update-available;
+                        mouse-cursor: pointer;
+                        clicked => { root.copy-update-command(); }
+                    }
+
+                    HorizontalLayout {
+                        padding-left: 9px;
+                        padding-right: 9px;
+                        alignment: center;
+                        Text {
+                            text: "Copy Command";
+                            color: Theme.accent;
+                            font-size: 11px;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+
+                Rectangle {
+                    height: 24px;
+                    border-radius: 12px;
+                    background: open-ta.has-hover ? Theme.bg-capsule-active : Theme.bg-input;
+                    border-width: 1px;
+                    border-color: Theme.border-subtle;
+
+                    open-ta := TouchArea {
+                        enabled: root.update-available;
+                        mouse-cursor: pointer;
+                        clicked => { root.open-update-release(); }
+                    }
+
+                    HorizontalLayout {
+                        padding-left: 9px;
+                        padding-right: 9px;
+                        alignment: center;
+                        Text {
+                            text: "Open Release";
+                            color: Theme.text-primary;
+                            font-size: 11px;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+
+                Rectangle {
+                    height: 24px;
+                    border-radius: 12px;
+                    background: dismiss-ta.has-hover ? Theme.bg-hover : transparent;
+
+                    dismiss-ta := TouchArea {
+                        enabled: root.update-available;
+                        mouse-cursor: pointer;
+                        clicked => { root.dismiss-update(); }
+                    }
+
+                    HorizontalLayout {
+                        padding-left: 7px;
+                        padding-right: 7px;
+                        alignment: center;
+                        Text {
+                            text: "Dismiss";
+                            color: Theme.text-secondary;
+                            font-size: 11px;
+                            font-weight: 500;
+                            vertical-alignment: center;
+                        }
+                    }
                 }
             }
         }
