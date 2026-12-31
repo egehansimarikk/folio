@@ -1,0 +1,65 @@
+name: folio
+arch: amd64
+platform: linux
+version: "${VERSION}"
+release: 1
+section: utils
+priority: optional
+maintainer: "egehansimarikk <egehansimarikk@users.noreply.github.com>"
+description: |
+  Fast, local-first rich text notes built with Rust, Slint, and cosmic-text.
+homepage: "https://github.com/egehansimarikk/folio"
+license: "MIT OR Apache-2.0"
+
+contents:
+  - src: ./target/x86_64-unknown-linux-gnu/release/folio
+    dst: /usr/bin/folio
+    file_info:
+      mode: 0755
+
+  - src: ./crates/folio-app/assets/folio.desktop
+    dst: /usr/share/applications/folio.desktop
+    file_info:
+      mode: 0644
+
+  - src: ./crates/folio-app/assets/folio-32.png
+    dst: /usr/share/icons/hicolor/32x32/apps/folio.png
+    file_info:
+      mode: 0644
+
+  - src: ./crates/folio-app/assets/folio-64.png
+    dst: /usr/share/icons/hicolor/64x64/apps/folio.png
+    file_info:
+      mode: 0644
+
+  - src: ./crates/folio-app/assets/folio-128.png
+    dst: /usr/share/icons/hicolor/128x128/apps/folio.png
+    file_info:
+      mode: 0644
+
+  - src: ./crates/folio-app/assets/folio-256.png
+    dst: /usr/share/icons/hicolor/256x256/apps/folio.png
+    file_info:
+      mode: 0644
+
+  - src: ./crates/folio-app/assets/folio.svg
+    dst: /usr/share/icons/hicolor/scalable/apps/folio.svg
+    file_info:
+      mode: 0644
+
+overrides:
+  deb:
+    depends:
+      - libfontconfig1
+      - libxkbcommon0
+      - hicolor-icon-theme
+  rpm:
+    depends:
+      - fontconfig
+      - libxkbcommon
+      - hicolor-icon-theme
+  archlinux:
+    depends:
+      - fontconfig
+      - libxkbcommon
+      - hicolor-icon-theme

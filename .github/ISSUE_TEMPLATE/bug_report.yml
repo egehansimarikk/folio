@@ -1,0 +1,91 @@
+name: Bug Report
+description: Report a bug or unexpected behavior in Folio
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report a bug! Please fill out the details below so we can reproduce and fix the issue.
+
+  - type: input
+    id: version
+    attributes:
+      label: Folio version
+      description: Version string or commit hash (e.g. `0.1.0` or `73fab81`)
+      placeholder: "0.1.0"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: install_method
+    attributes:
+      label: Install method
+      description: How did you install Folio?
+      options:
+        - ".deb"
+        - ".rpm"
+        - "arch"
+        - ".tar.gz"
+        - "source"
+    validations:
+      required: true
+
+  - type: input
+    id: distro
+    attributes:
+      label: Linux distribution
+      description: Distribution name and version
+      placeholder: "Ubuntu 24.04 / Fedora 41 / Arch Linux"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: display_server
+    attributes:
+      label: Display server
+      options:
+        - "Wayland"
+        - "X11"
+        - "XWayland"
+    validations:
+      required: true
+
+  - type: input
+    id: compositor
+    attributes:
+      label: Compositor / desktop environment
+      description: e.g. GNOME (Mutter), KDE Plasma (KWin), Hyprland, Sway, niri
+      placeholder: "GNOME 47 / Mutter"
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Describe the exact steps needed to trigger the bug
+      placeholder: |
+        1. Open Folio
+        2. Click ...
+        3. Press ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: behavior
+    attributes:
+      label: Expected vs. actual behavior
+      description: What did you expect to happen, and what happened instead?
+    validations:
+      required: false
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Debug logs
+      description: |
+        Please reproduce with `RUST_LOG=folio=debug` (e.g. `RUST_LOG=folio=debug folio`) and paste any relevant output below.
+      render: shell
+    validations:
+      required: false

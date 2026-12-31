@@ -1,0 +1,46 @@
+name: Feature Request
+description: Suggest an improvement or new capability for Folio
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for suggesting an idea for Folio! Please describe the problem you are trying to solve and your proposed solution.
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What friction, limitation, or missing workflow are you running into?
+    validations:
+      required: true
+
+  - type: textarea
+    id: solution
+    attributes:
+      label: Proposed solution
+      description: How would you like this to work?
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      description: Which part of Folio does this primarily affect?
+      options:
+        - "editor"
+        - "UI"
+        - "storage"
+        - "shortcuts"
+    validations:
+      required: true
+
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional context
+      description: Any examples, references, or mockups that help clarify the request
+    validations:
+      required: false

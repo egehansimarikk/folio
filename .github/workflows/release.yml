@@ -1,0 +1,135 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version override without leading v (defaults to Cargo.toml version)"
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+env:
+  TARGET: x86_64-unknown-linux-gnu
+  NFPM_VERSION: "2.41.3"
+
+jobs:
+  build-and-release:
+    name: Build & Package (Linux x86_64)
+    runs-on: ubuntu-22.04
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Determine release version
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            RAW_TAG="${GITHUB_REF_NAME}"
+            VERSION="${RAW_TAG#v}"
+          elif [[ -n "${{ inputs.version }}" ]]; then
+            VERSION="${{ inputs.version }}"
+            RAW_TAG="v${VERSION}"
+          else
+            VERSION="$(awk -F'"' '/^version = / { print $2; exit }' Cargo.toml)"
+            RAW_TAG="v${VERSION}"
+          fi
+          echo "version=${VERSION}" >> "${GITHUB_OUTPUT}"
+          echo "tag=${RAW_TAG}" >> "${GITHUB_OUTPUT}"
+          echo "Resolved version: ${VERSION} (tag: ${RAW_TAG})"
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ env.TARGET }}
+
+      - name: Cache Cargo dependencies and build artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install Linux build dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config \
+            libfontconfig1-dev \
+            libfreetype6-dev \
+            libxkbcommon-dev \
+            libxkbcommon-x11-dev \
+            libwayland-dev \
+            libgl1-mesa-dev \
+            libegl1-mesa-dev \
+            libxcb1-dev \
+            libxcb-render0-dev \
+            libxcb-shape0-dev \
+            libxcb-xfixes0-dev
+
+      - name: Build release binary
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo build --release --locked --bin folio --target "${TARGET}"
+
+      - name: Install nfpm
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL "https://github.com/goreleaser/nfpm/releases/download/v${NFPM_VERSION}/nfpm_${NFPM_VERSION}_amd64.deb" -o /tmp/nfpm.deb
+          sudo dpkg -i /tmp/nfpm.deb
+          rm -f /tmp/nfpm.deb
+          nfpm --version
+
+      - name: Package release artifacts
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -rf dist stage
+          mkdir -p dist
+
+          # .deb, .rpm, and Arch Linux .pkg.tar.zst via nfpm
+          nfpm package --config packaging/nfpm.yaml --packager deb --target "dist/folio_${VERSION}_amd64.deb"
+          nfpm package --config packaging/nfpm.yaml --packager rpm --target "dist/folio-${VERSION}-1.x86_64.rpm"
+          nfpm package --config packaging/nfpm.yaml --packager archlinux --target "dist/folio-${VERSION}-1-x86_64.pkg.tar.zst"
+
+          # Portable .tar.gz preserving install-desktop.sh layout
+          ARCHIVE_DIR="folio-${VERSION}-${TARGET}"
+          mkdir -p "stage/${ARCHIVE_DIR}/crates/folio-app/assets" "stage/${ARCHIVE_DIR}/scripts"
+          install -m755 "target/${TARGET}/release/folio" "stage/${ARCHIVE_DIR}/folio"
+          install -m644 crates/folio-app/assets/folio.desktop "stage/${ARCHIVE_DIR}/crates/folio-app/assets/folio.desktop"
+          install -m644 crates/folio-app/assets/folio-32.png "stage/${ARCHIVE_DIR}/crates/folio-app/assets/folio-32.png"
+          install -m644 crates/folio-app/assets/folio-64.png "stage/${ARCHIVE_DIR}/crates/folio-app/assets/folio-64.png"
+          install -m644 crates/folio-app/assets/folio-128.png "stage/${ARCHIVE_DIR}/crates/folio-app/assets/folio-128.png"
+          install -m644 crates/folio-app/assets/folio-256.png "stage/${ARCHIVE_DIR}/crates/folio-app/assets/folio-256.png"
+          install -m644 crates/folio-app/assets/folio.svg "stage/${ARCHIVE_DIR}/crates/folio-app/assets/folio.svg"
+          install -m755 scripts/install-desktop.sh "stage/${ARCHIVE_DIR}/scripts/install-desktop.sh"
+          tar -C stage -czf "dist/${ARCHIVE_DIR}.tar.gz" "${ARCHIVE_DIR}"
+
+          # Checksums
+          (cd dist && sha256sum folio* > SHA256SUMS.txt)
+          ls -lh dist/
+          cat dist/SHA256SUMS.txt
+
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: folio-${{ steps.version.outputs.version }}-${{ env.TARGET }}
+          path: dist/*
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: dist/*
